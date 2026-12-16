@@ -140,7 +140,6 @@ aws events list-rules --name-prefix quote0-api
 | - createEvent | `quote0-api-createEvent` | POST /api/events handler |
 | - createEventsBatch | `quote0-api-createEventsBatch` | POST /api/events/batch handler |
 | - scheduledUpdate | `quote0-api-scheduledUpdate` | Scheduled push to Quote/0 |
-| - testScheduledUpdate | `quote0-api-testScheduledUpdate` | Test trigger |
 | **DynamoDB Tables** | | |
 | - Events | `quote0-api-events` | Event storage |
 | - Bin Collection | `quote0-api-bin-collection` | Bin schedule storage |

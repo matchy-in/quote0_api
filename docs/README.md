@@ -109,14 +109,13 @@ All HTTP endpoints require `Authorization: Bearer <API_AUTH_TOKEN>` header.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/events` | List all events, sorted by date (`?from=`, `?to=` optional) |
+| GET | `/api/events` | List upcoming events (today to +90 days); `?from=`, `?to=` for a range, `?all=true` for everything |
 | POST | `/api/events` | Create single event and refresh the dashboard |
 | POST | `/api/events/batch` | Create multiple events and refresh the dashboard |
 | POST | `/api/events/publish` | Rebuild the dashboard and push it to the given `devices` (required) |
 | POST | `/api/schedule` | Save weekly schedule (monday-sunday, max 20 items/day) |
 | GET | `/api/schedule` | Get weekly schedule (`?day=monday` for one day) |
 | POST | `/api/schedule/publish` | Push a day's 4 schedule rows to Quote/0 (`devices` serial numbers required) |
-| POST | `/test/scheduled-update` | Manually trigger the hourly scheduled update (test only) |
 
 See [06-weekly-schedule.md](./06-weekly-schedule.md) for the schedule APIs.
 

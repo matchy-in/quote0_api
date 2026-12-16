@@ -99,7 +99,6 @@ The `serverless.yml` file defines all AWS resources:
 | `createEvent` | `src/lambda/handlers.createEvent` | POST /api/events | Bearer token |
 | `createEventsBatch` | `src/lambda/handlers.createEventsBatch` | POST /api/events/batch | Bearer token |
 | `scheduledUpdate` | `src/lambda/handlers.scheduledUpdate` | EventBridge cron (hourly) | None (internal) |
-| `testScheduledUpdate` | `src/lambda/handlers.scheduledUpdate` | POST /test/scheduled-update | Bearer token |
 
 ### DynamoDB Tables
 
@@ -249,8 +248,8 @@ curl -X POST http://localhost:3000/api/events/batch \
     ]
   }'
 
-# Trigger scheduled update manually
-curl -X POST http://localhost:3000/test/scheduled-update
+# Trigger scheduled update manually (no HTTP route; invoke the function)
+npx serverless invoke local --function scheduledUpdate
 ```
 
 ### Test Scheduled Update Locally

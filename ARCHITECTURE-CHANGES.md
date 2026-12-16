@@ -78,7 +78,7 @@ The iPhone app triggers immediate updates when events are created, making freque
 - Missing header returns 401 Unauthorized
 - Wrong token returns 403 Forbidden
 - Scheduled EventBridge handler is NOT protected (internal trigger)
-- If `API_AUTH_TOKEN` is empty/unset, auth is skipped (for local dev convenience)
+- If `API_AUTH_TOKEN` is empty/unset, requests are rejected (later changed: fail closed; `ALLOW_NO_AUTH=true` opts out locally)
 
 ---
 
@@ -198,7 +198,7 @@ The iPhone app triggers immediate updates when events are created, making freque
 - Missing header: 401 Unauthorized
 - Invalid token: 403 Forbidden
 - Scheduled EventBridge triggers: No auth needed (internal)
-- Local dev: Auth skipped if `API_AUTH_TOKEN` is empty
+- Local dev: set `ALLOW_NO_AUTH=true` to skip auth when `API_AUTH_TOKEN` is empty
 
 ### Outbound Authentication
 - Quote/0 Text API: `Authorization: Bearer <QUOTE0_AUTH_TOKEN>`

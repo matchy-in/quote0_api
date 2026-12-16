@@ -50,7 +50,6 @@ npm run offline
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                                                                         │
-│   POST | http://localhost:3000/test/scheduled-update                   │
 │   POST | http://localhost:3000/api/events                              │
 │   POST | http://localhost:3000/api/events/batch                        │
 │                                                                         │
@@ -127,13 +126,11 @@ Invoke-RestMethod `
 
 ### **Method 3: Test Scheduled Update**
 
-Use the test endpoint to manually trigger the scheduled service:
+Invoke the scheduled function locally (there is no HTTP test route in the deployed API):
 
 ```powershell
-# Manually trigger scheduled update
-Invoke-RestMethod `
-    -Uri "http://localhost:3000/test/scheduled-update" `
-    -Method POST
+# Manually trigger scheduled update (no HTTP route; invoke the function locally)
+npx serverless invoke local --function scheduledUpdate
 ```
 
 **Or use the dedicated test script:**

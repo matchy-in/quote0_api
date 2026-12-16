@@ -70,6 +70,23 @@ class DynamoDbService {
    * @returns {Promise<Array>} Array of event objects
    */
   async getAllEvents({ from, to } = {}) {
+    // Bounded range (<= 92 days): one cheap Query per date instead of scanning the whole table
+    if (from && to) {
+      const days = Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86400000) + 1;
+      if (days >= 1 && days <= 92) {
+        const dates = [];
+        for (let i = 0; i < days; i++) {
+          const d = new Date(`${from}T12:00:00Z`);
+          d.setUTCDate(d.getUTCDate() + i);
+          dates.push(d.toISOString().split('T')[0]);
+        }
+        const perDay = await Promise.all(dates.map(date => this.getEventsByDate(date)));
+        const events = perDay.flat();
+        return events.sort((a, b) => a.date.localeCompare(b.date) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+      }
+    }
+
+    // Open-ended or very long range: full table scan (optionally filtered)
     const params = { TableName: TABLE_NAME };
     if (from && to) {
       params.FilterExpression = '#date BETWEEN :from AND :to';

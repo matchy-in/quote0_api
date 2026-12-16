@@ -9,7 +9,7 @@ flowchart TB
         gw["API Gateway\nHTTP API"]
         auth{{"Authorization\nBearer Token"}}
         subgraph Lambda["Lambda Functions"]
-            getEv["GET /api/events\nlist events (from/to optional)"]
+            getEv["GET /api/events\nlist events (default today..+90d)"]
             create["POST /api/events\nsingle event"]
             batch["POST /api/events/batch\nbatch events"]
             pubEv["POST /api/events/publish\n(devices required)"]
@@ -47,7 +47,7 @@ flowchart TB
     cronD -->|"Trigger"| pubDaily
 
     %% events
-    getEv -->|"Scan (date range)"| events
+    getEv -->|"Query per date\n(all=true: Scan)"| events
     create -->|"Upsert event"| events
     batch -->|"Upsert events"| events
 

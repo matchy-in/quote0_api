@@ -76,10 +76,8 @@ Service deployed to stack quote0-api-prod
 endpoints:
   POST - https://abc123xyz.execute-api.us-east-1.amazonaws.com/api/events
   POST - https://abc123xyz.execute-api.us-east-1.amazonaws.com/api/events/batch
-  POST - https://abc123xyz.execute-api.us-east-1.amazonaws.com/test/scheduled-update
 
 functions:
-  testScheduledUpdate: quote0-api-testScheduledUpdate (1.5 MB)
   createEvent: quote0-api-createEvent (1.5 MB)
   createEventsBatch: quote0-api-createEventsBatch (1.5 MB)
   scheduledUpdate: quote0-api-scheduledUpdate (1.5 MB)
@@ -162,7 +160,6 @@ aws logs tail /aws/lambda/quote0-api-createEventsBatch --follow
 | - createEvent | `quote0-api-createEvent` | POST /api/events |
 | - createEventsBatch | `quote0-api-createEventsBatch` | POST /api/events/batch |
 | - scheduledUpdate | `quote0-api-scheduledUpdate` | Hourly cron job (schedule screen) |
-| - testScheduledUpdate | `quote0-api-testScheduledUpdate` | Test trigger |
 | **DynamoDB Tables** | | |
 | - Events | `quote0-api-events` | Event storage |
 | - Bin Collection | `quote0-api-bin-collection` | Bin schedule storage |
@@ -225,12 +222,13 @@ npm run remove
 npm run remove
 ```
 
-**Warning:** This permanently deletes:
+**This deletes:**
 - All Lambda functions
-- DynamoDB tables (events + bin_collection) and all data
 - API Gateway endpoints
 - EventBridge rules
-- CloudWatch log groups
+- CloudWatch log groups, alarms and the SNS topic
+
+**The DynamoDB tables are kept.** They have `DeletionPolicy: Retain`, so `npm run remove` leaves `quote0-api-events`, `quote0-api-bin-collection` and `quote0-api-schedule` (and their data) in place. Delete them manually if you really want them gone; a later deploy fails with "table already exists" until you do (or import them into the stack). Point-in-time recovery is enabled on all three tables.
 
 ---
 
@@ -358,7 +356,6 @@ Before deploying to production:
 - [ ] Verify EventBridge schedule is enabled
 - [ ] Set up CloudWatch alarms for Lambda errors (optional)
 - [ ] Configure API Gateway throttling (optional)
-- [ ] Remove `testScheduledUpdate` function from `serverless.yml` (optional)
 
 ---
 
@@ -366,6 +363,19 @@ For implementation details, see [04-implementation.md](./04-implementation.md).
 For API documentation, see [02-api-reference.md](./02-api-reference.md).
 
 ---
+
+## Alerts
+
+`serverless.yml` creates an SNS topic `quote0-api-alerts` and two CloudWatch alarms, `quote0-api-scheduledUpdate-errors` and `quote0-api-scheduledPublishEvents-errors`. The scheduled functions now **throw** when a run fails (bin sync error, or a device push that is not accepted), so the Lambda `Errors` metric rises and the alarm fires. Scheduled functions are not retried (`maximumRetryAttempts: 0`), which avoids duplicate pushes.
+
+To get an email, add `ALERT_EMAIL=you@example.com` to `.env` before `npm run deploy`, then confirm the subscription email from AWS. Without `ALERT_EMAIL` the alarms still exist and show in the CloudWatch console.
+
+## API security
+
+- `API_AUTH_TOKEN` and `QUOTE0_AUTH_TOKEN` have no defaults in `serverless.yml`; set them in `.env` (gitignored).
+- The API fails closed: if `API_AUTH_TOKEN` is empty every request gets `500`. For local development only you can set `ALLOW_NO_AUTH=true` to skip auth.
+- The `Authorization` header must be `Bearer <token>`; the token is compared in constant time.
+- No CORS headers are sent, and there is no HTTP test route for the scheduled job. Trigger it with `aws lambda invoke --function-name quote0-api-scheduledUpdate ...`.
 
 ## Environment variables at deploy time
 
@@ -378,7 +388,7 @@ For API documentation, see [02-api-reference.md](./02-api-reference.md).
 
 There is one deployment (stage `prod`, the default), so there are no `dev`/`prod` script variants. Use `npm run deploy` and `npm run remove`.
 
-Lambda functions and EventBridge rules have fixed names without a stage: `quote0-api-createEvent`, `quote0-api-createEventsBatch`, `quote0-api-publishEvents`, `quote0-api-saveSchedule`, `quote0-api-getSchedule`, `quote0-api-publishSchedule`, `quote0-api-scheduledUpdate`, `quote0-api-scheduledPublishEvents`, `quote0-api-testScheduledUpdate`; rules `quote0-api-scheduled-update-hourly` and `quote0-api-publish-events-daily`. CloudWatch log groups are `/aws/lambda/<function name>`.
+Lambda functions and EventBridge rules have fixed names without a stage: `quote0-api-createEvent`, `quote0-api-createEventsBatch`, `quote0-api-publishEvents`, `quote0-api-saveSchedule`, `quote0-api-getSchedule`, `quote0-api-publishSchedule`, `quote0-api-scheduledUpdate`, `quote0-api-scheduledPublishEvents`; rules `quote0-api-scheduled-update-hourly` and `quote0-api-publish-events-daily`. CloudWatch log groups are `/aws/lambda/<function name>`.
 
 The CloudFormation stack and DynamoDB tables keep the `prod` stage in their names (`quote0-api-prod`, `quote0-api-events`, `quote0-api-bin-collection`, `quote0-api-schedule`). Renaming a table makes CloudFormation create a new empty table and delete the old one, so the data would have to be migrated first.
 

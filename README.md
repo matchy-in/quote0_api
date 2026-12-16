@@ -1,4 +1,4 @@
-﻿# Quote0 API - Serverless Microservice
+# Quote0 API - Serverless Microservice
 
 A serverless microservice that pushes upcoming events to a Quote/0 reminder device, with automatic bin collection schedule integration using AWS Lambda and DynamoDB.
 
@@ -102,14 +102,13 @@ All HTTP endpoints require an `Authorization: Bearer <API_AUTH_TOKEN>` header.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/events` | List all events, sorted by date (`?from=YYYY-MM-DD&to=YYYY-MM-DD` optional) |
+| GET | `/api/events` | List upcoming events (today to +90 days), sorted by date; `?from=&to=` for a range, `?all=true` for everything |
 | POST | `/api/events` | Create single event and update Quote/0 |
 | POST | `/api/events/batch` | Create multiple events (up to 100) and update Quote/0 |
 | POST | `/api/events/publish` | Rebuild the dashboard (weather, next 3 events, bin) and push it to Quote/0, without creating an event |
 | POST | `/api/schedule` | Save weekly schedule (`monday` to `sunday`) |
 | GET | `/api/schedule` | Get weekly schedule (`?day=monday` for a single day) |
 | POST | `/api/schedule/publish` | Post a day's schedule (date + 2-column table) to Quote/0 Canvas API |
-| POST | `/test/scheduled-update` | Manually trigger scheduled update (test only) |
 
 **Note**: The GET endpoints are `/api/events` and `/api/schedule`.
 
@@ -120,7 +119,7 @@ curl "https://<api-id>.execute-api.us-east-1.amazonaws.com/api/events?from=2026-
   -H "Authorization: Bearer <API_AUTH_TOKEN>"
 ```
 
-Returns `{ "count": 2, "events": [{ "date": "2026-12-20", "id": "...", "event": "...", "created_at": "..." }] }`, sorted by date. `from` / `to` are optional and inclusive (`YYYY-MM-DD` or `YYYY/MM/DD`); without them all events are returned.
+Returns `{ "count": 2, "events": [{ "date": "2026-12-20", "id": "...", "event": "...", "created_at": "..." }] }`, sorted by date. `from` / `to` are optional and inclusive (`YYYY-MM-DD` or `YYYY/MM/DD`). With no parameters you get today to +90 days (a missing `to` defaults to `from` + 90 days, a missing `from` to today); these bounded lookups use cheap per-date queries. `?all=true` (or a range longer than 92 days) scans the whole table. The response also contains the `from` / `to` used (`null` for `all=true`).
 
 ### Publish the Dashboard
 
@@ -349,7 +348,8 @@ The update pushes a **dashboard** to Quote/0 device `48F6EE543F1C` (`DASHBOARD_D
 | `QUOTE0_AUTH_TOKEN` | Bearer token for the Quote/0 Canvas API | `dot_app_...` |
 | `QUOTE0_CANVAS_1_API` | Canvas API endpoint, device 1 (schedule) | `https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/canvas` |
 | `QUOTE0_CANVAS_2_API` | Canvas API endpoint, device 2 (dashboard) | `https://dot.mindreset.tech/api/authV2/open/device/48F6EE543F1C/canvas` |
-| `API_AUTH_TOKEN` | Bearer token to protect your API endpoints | `your-secret-key` |
+| `API_AUTH_TOKEN` | Bearer token to protect your API endpoints (required; empty = all requests rejected) | `your-secret-key` |
+| `ALERT_EMAIL` | Optional: email for CloudWatch alarm notifications on failed scheduled jobs | `you@example.com` |
 | `READING_API_URL` | Reading Council API URL | `https://api.reading.gov.uk/api/collections` |
 | `READING_API_TIMEOUT` | API timeout in ms | `5000` |
 | `CACHE_TTL_HOURS` | Cache duration | `12` |

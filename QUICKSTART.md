@@ -64,13 +64,11 @@ Service deployed to stack quote0-api-prod
 endpoints:
   POST - https://abc123.execute-api.us-east-1.amazonaws.com/api/events
   POST - https://abc123.execute-api.us-east-1.amazonaws.com/api/events/batch
-  POST - https://abc123.execute-api.us-east-1.amazonaws.com/test/scheduled-update
 
 functions:
   createEvent: quote0-api-createEvent
   createEventsBatch: quote0-api-createEventsBatch
   scheduledUpdate: quote0-api-scheduledUpdate
-  testScheduledUpdate: quote0-api-testScheduledUpdate
 
 resources:
   EventsTable: quote0-api-events (DynamoDB)

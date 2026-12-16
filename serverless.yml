@@ -1,4 +1,4 @@
-﻿service: quote0-api
+service: quote0-api
 
 frameworkVersion: '3'
 
@@ -58,18 +58,6 @@ provider:
           Resource: '*'
 
 functions:
-  # Development test endpoint to manually trigger scheduled update
-  testScheduledUpdate:
-    name: ${self:service}-testScheduledUpdate
-    handler: src/lambda/handlers.scheduledUpdate
-    description: Test endpoint for scheduled update (development only)
-    events:
-      - httpApi:
-          path: /test/scheduled-update
-          method: POST
-    # Test-only endpoint: remove it if you do not need it
-    # Remove this function in production!
-
   # POST /api/events - iPhone app creates events and updates Quote/0
   createEvent:
     name: ${self:service}-createEvent
@@ -149,13 +137,14 @@ functions:
   scheduledUpdate:
     name: ${self:service}-scheduledUpdate
     handler: src/lambda/handlers.scheduledUpdate
-    description: Fetch bin collections, store in DB, and push to Quote/0
+    description: Fetch bin collections, store in DB, and push today's schedule to Quote/0
     timeout: 60
+    maximumRetryAttempts: 0  # a failed run is reported by the alarm, not retried (avoids duplicate pushes)
     events:
       # Every hour on the hour (UTC), every day
       - schedule:
           name: ${self:service}-scheduled-update-hourly
-          description: Hourly bin collection sync and Quote/0 dashboard update
+          description: Hourly bin collection sync and Quote/0 schedule screen update
           rate: cron(0 * * * ? *)
           enabled: true
 
@@ -165,6 +154,7 @@ functions:
     handler: src/lambda/handlers.scheduledPublishEvents
     description: Rebuild and post the dashboard to Quote/0 daily at 01:10 UTC
     timeout: 60
+    maximumRetryAttempts: 0
     events:
       # 01:10 UTC daily
       - schedule:
@@ -174,13 +164,77 @@ functions:
           enabled: true
 
 resources:
+  Conditions:
+    HasAlertEmail:
+      Fn::Not:
+        - Fn::Equals:
+            - ${env:ALERT_EMAIL, ''}
+            - ''
+
   Resources:
+    # Alerts: SNS topic (email subscription only if ALERT_EMAIL is set in .env) and error alarms for the scheduled jobs
+    AlertTopic:
+      Type: AWS::SNS::Topic
+      Properties:
+        TopicName: ${self:service}-alerts
+
+    AlertEmailSubscription:
+      Type: AWS::SNS::Subscription
+      Condition: HasAlertEmail
+      Properties:
+        Protocol: email
+        TopicArn:
+          Ref: AlertTopic
+        Endpoint: ${env:ALERT_EMAIL, ''}
+
+    ScheduledUpdateErrorsAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-scheduledUpdate-errors
+        AlarmDescription: Hourly scheduled update failed (bin sync or schedule push)
+        Namespace: AWS/Lambda
+        MetricName: Errors
+        Dimensions:
+          - Name: FunctionName
+            Value: ${self:service}-scheduledUpdate
+        Statistic: Sum
+        Period: 3600
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+        AlarmActions:
+          - Ref: AlertTopic
+
+    ScheduledPublishEventsErrorsAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-scheduledPublishEvents-errors
+        AlarmDescription: Daily dashboard refresh failed
+        Namespace: AWS/Lambda
+        MetricName: Errors
+        Dimensions:
+          - Name: FunctionName
+            Value: ${self:service}-scheduledPublishEvents
+        Statistic: Sum
+        Period: 3600
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+        AlarmActions:
+          - Ref: AlertTopic
+
     # DynamoDB Events Table
     EventsTable:
       Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
       Properties:
         TableName: ${self:provider.environment.EVENTS_TABLE}
         BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
         AttributeDefinitions:
           - AttributeName: date
             AttributeType: S  # String (YYYY-MM-DD format)
@@ -203,9 +257,13 @@ resources:
     # DynamoDB Weekly Schedule Table (one item per weekday)
     ScheduleTable:
       Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
       Properties:
         TableName: ${self:provider.environment.SCHEDULE_TABLE}
         BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
         AttributeDefinitions:
           - AttributeName: day
             AttributeType: S
@@ -221,9 +279,13 @@ resources:
     # DynamoDB Bin Collection Table
     BinCollectionTable:
       Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
       Properties:
         TableName: ${self:provider.environment.BIN_COLLECTION_TABLE}
         BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
         AttributeDefinitions:
           - AttributeName: date
             AttributeType: S  # String (YYYY-MM-DD format)

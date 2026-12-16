@@ -1,4 +1,4 @@
-﻿# System Architecture
+# System Architecture
 
 ## Overview
 
@@ -190,7 +190,7 @@ EventBridge rules (hourly, 01:10 UTC daily)
         v
 Lambda: scheduledUpdate, scheduledPublishEvents,
         createEvent, createEventsBatch, publishEvents,
-        saveSchedule, getSchedule, publishSchedule, testScheduledUpdate
+        saveSchedule, getSchedule, publishSchedule
         |
         +--> DynamoDB (events, bin-collection, schedule)
         +--> Reading Council API, Open-Meteo
@@ -213,7 +213,7 @@ All resources use fixed names without a stage suffix (e.g. `quote0-api-createEve
 
 ## Security
 
-- **Bearer token**: all HTTP endpoints require `Authorization: Bearer <API_AUTH_TOKEN>` (401 missing, 403 invalid). Local dev skips auth if `API_AUTH_TOKEN` is empty.
+- **Bearer token**: all HTTP endpoints require `Authorization: Bearer <API_AUTH_TOKEN>` (401 missing, 403 invalid). The API fails closed: with no `API_AUTH_TOKEN` configured every request is rejected (`500`); local development can opt out with `ALLOW_NO_AUTH=true`. The header must be `Bearer <token>` and is compared in constant time. No CORS headers are sent.
 - **Scheduled triggers**: internal EventBridge, no auth.
 - **Outbound**: Canvas API uses `Authorization: Bearer <QUOTE0_AUTH_TOKEN>`.
 - **Infrastructure**: minimal IAM, DynamoDB encryption at rest, HTTPS only, secrets in environment variables.

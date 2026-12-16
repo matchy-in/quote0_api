@@ -6,34 +6,40 @@
  * - Scheduled updates - EventBridge triggers every hour
  */
 
+const crypto = require('crypto');
 const dynamoDbService = require('../services/dynamoDbService');
 const dashboardService = require('../services/dashboardService');
 const scheduledUpdateService = require('../services/scheduledUpdateService');
 
 const API_AUTH_TOKEN = process.env.API_AUTH_TOKEN;
 
+// Constant-time comparison (hashing first gives both buffers the same length)
+function safeEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a)).digest();
+  const hb = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+// Fails closed: with no API_AUTH_TOKEN configured every request is rejected,
+// unless ALLOW_NO_AUTH=true is set explicitly (local development only, never set in serverless.yml).
 function authorize(event) {
-  if (!API_AUTH_TOKEN) return null;
+  if (!API_AUTH_TOKEN) {
+    if (process.env.ALLOW_NO_AUTH === 'true') return null;
+    console.error('API_AUTH_TOKEN is not configured; rejecting request');
+    return json(500, { error: 'Server misconfigured', message: 'API authentication is not configured' });
+  }
 
   const authHeader = event.headers?.authorization || event.headers?.Authorization;
   if (!authHeader) {
-    return {
-      statusCode: 401,
-      headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
-      body: JSON.stringify({ error: 'Unauthorized', message: 'Missing Authorization header' })
-    };
+    return json(401, { error: 'Unauthorized', message: 'Missing Authorization header' });
   }
 
-  const token = authHeader.startsWith('Bearer ')
-    ? authHeader.slice(7)
-    : authHeader;
+  if (!authHeader.startsWith('Bearer ')) {
+    return json(401, { error: 'Unauthorized', message: "Authorization header must be 'Bearer <token>'" });
+  }
 
-  if (token !== API_AUTH_TOKEN) {
-    return {
-      statusCode: 403,
-      headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
-      body: JSON.stringify({ error: 'Forbidden', message: 'Invalid API token' })
-    };
+  if (!safeEqual(authHeader.slice(7), API_AUTH_TOKEN)) {
+    return json(403, { error: 'Forbidden', message: 'Invalid API token' });
   }
 
   return null;
@@ -159,8 +165,7 @@ exports.createEvent = async (event) => {
     return {
       statusCode: 201,
       headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({
         ...createdEvent,
@@ -176,8 +181,7 @@ exports.createEvent = async (event) => {
     return {
       statusCode: 500,
       headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({
         error: 'Internal server error',
@@ -348,8 +352,7 @@ exports.createEventsBatch = async (event) => {
     return {
       statusCode: batchResult.failed > 0 ? 207 : 201, // 207 Multi-Status if some failed
       headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({
         message: `Batch complete: ${batchResult.succeeded}/${batchResult.total} events created`,
@@ -370,8 +373,7 @@ exports.createEventsBatch = async (event) => {
     return {
       statusCode: 500,
       headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({
         error: 'Internal server error',
@@ -398,7 +400,12 @@ exports.scheduledUpdate = async (event) => {
     console.log('='.repeat(80));
     console.log('[Scheduled Update] Result:', result);
     console.log('='.repeat(80));
-    
+
+    // Throwing makes the Lambda "Errors" metric fire, which triggers the CloudWatch alarm
+    if (!result.success) {
+      throw new Error(`Scheduled update failed: ${result.error || JSON.stringify(result.metrics?.pushResults)}`);
+    }
+
     return {
       statusCode: 200,
       body: JSON.stringify(result)
@@ -408,14 +415,7 @@ exports.scheduledUpdate = async (event) => {
     console.error('[Scheduled Update] Fatal error:', error.message);
     console.error('Stack:', error.stack);
     console.error('='.repeat(80));
-    
-    return {
-      statusCode: 500,
-      body: JSON.stringify({
-        success: false,
-        error: error.message
-      })
-    };
+    throw error;
   }
 };
 
@@ -430,7 +430,7 @@ const quote0CanvasService = require('../services/quote0CanvasService');
 function json(statusCode, body) {
   return {
     statusCode,
-    headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   };
 }
@@ -490,8 +490,9 @@ exports.saveSchedule = async (event) => {
 };
 
 /**
- * GET /api/events                          -> all events (sorted by date)
- * GET /api/events?from=2026-12-01&to=2026-12-31 -> events within a date range (either bound optional)
+ * GET /api/events                          -> upcoming events: today .. +90 days (cheap per-date queries)
+ * GET /api/events?from=2026-12-01&to=2026-12-31 -> events within a date range (a missing bound defaults to today / from+90d)
+ * GET /api/events?all=true                 -> every stored event (full table scan)
  */
 exports.getEvents = async (event) => {
   const authError = authorize(event);
@@ -506,8 +507,23 @@ exports.getEvents = async (event) => {
         return json(400, { error: 'Bad Request', message: `Invalid ${name} date. Use YYYY/MM/DD or YYYY-MM-DD` });
       }
     }
-    const events = await dynamoDbService.getAllEvents({ from, to });
-    return json(200, { count: events.length, events });
+    // Default window: today .. today+90 days (Europe/London) so the lookup uses cheap per-date queries.
+    // ?all=true (or a range longer than 92 days) falls back to a full table scan.
+    const all = event.queryStringParameters?.all === 'true';
+    let range = { from, to };
+    if (!all && (from || to)) {
+      const addDays = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().split('T')[0]; };
+      if (from && !to) range = { from, to: addDays(from, 90) };
+      if (!from && to) range = { from: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date()), to };
+    } else if (!all) {
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date());
+      const x = new Date(`${today}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + 90);
+      range = { from: today, to: x.toISOString().split('T')[0] };
+    } else {
+      range = {};
+    }
+    const events = await dynamoDbService.getAllEvents(range);
+    return json(200, { count: events.length, from: range.from || null, to: range.to || null, events });
   } catch (e) {
     console.error('[GET /api/events] Error:', e);
     return json(500, { error: 'Internal server error', message: e.message });
@@ -673,9 +689,11 @@ exports.scheduledPublishEvents = async (event) => {
     const { data, results } = await dashboardService.refresh();
     const success = Object.values(results).every(r => r.success);
     console.log('[Daily Dashboard] Result:', JSON.stringify({ success, results }));
-    return { statusCode: success ? 200 : 502, body: JSON.stringify({ success, dashboard: data, results }) };
+    // Throwing makes the Lambda "Errors" metric fire, which triggers the CloudWatch alarm
+    if (!success) throw new Error(`Dashboard push failed: ${JSON.stringify(results)}`);
+    return { statusCode: 200, body: JSON.stringify({ success, dashboard: data, results }) };
   } catch (error) {
     console.error('[Daily Dashboard] Fatal error:', error.message);
-    return { statusCode: 500, body: JSON.stringify({ success: false, error: error.message }) };
+    throw error;
   }
 };

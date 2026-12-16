@@ -49,8 +49,9 @@ Lists stored events, sorted by date. Requires `Authorization: Bearer <API_AUTH_T
 |-----------------|----------|-------------|
 | `from` | No | Earliest date, inclusive (`YYYY-MM-DD` or `YYYY/MM/DD`) |
 | `to` | No | Latest date, inclusive |
+| `all` | No | `true` returns every stored event (full table scan) |
 
-Without parameters all events are returned.
+Without parameters the upcoming window is returned (today to +90 days, Europe/London). A missing `to` defaults to `from` + 90 days and a missing `from` to today. Ranges up to 92 days use cheap per-date queries. `all=true` (or a longer range) scans the whole table.
 
 ### Example
 
