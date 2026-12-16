@@ -4,7 +4,7 @@
  */
 
 const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
-const { DynamoDBDocumentClient, QueryCommand, PutCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
+const { DynamoDBDocumentClient, QueryCommand, PutCommand, UpdateCommand, ScanCommand } = require('@aws-sdk/lib-dynamodb');
 
 const { v4: uuidv4 } = require('uuid');
 
@@ -60,6 +60,39 @@ class DynamoDbService {
       });
       throw error;
     }
+  }
+
+  /**
+   * Get all events (optionally within a date range), sorted by date.
+   * @param {Object} [range]
+   * @param {string} [range.from] - YYYY-MM-DD, inclusive
+   * @param {string} [range.to] - YYYY-MM-DD, inclusive
+   * @returns {Promise<Array>} Array of event objects
+   */
+  async getAllEvents({ from, to } = {}) {
+    const params = { TableName: TABLE_NAME };
+    if (from && to) {
+      params.FilterExpression = '#date BETWEEN :from AND :to';
+      params.ExpressionAttributeValues = { ':from': from, ':to': to };
+    } else if (from) {
+      params.FilterExpression = '#date >= :from';
+      params.ExpressionAttributeValues = { ':from': from };
+    } else if (to) {
+      params.FilterExpression = '#date <= :to';
+      params.ExpressionAttributeValues = { ':to': to };
+    }
+    if (params.FilterExpression) params.ExpressionAttributeNames = { '#date': 'date' };
+
+    const items = [];
+    let lastKey;
+    do {
+      const response = await docClient.send(new ScanCommand({ ...params, ExclusiveStartKey: lastKey }));
+      items.push(...(response.Items || []));
+      lastKey = response.LastEvaluatedKey;
+    } while (lastKey);
+
+    console.log(`[DynamoDB] Found ${items.length} events (from=${from || '-'}, to=${to || '-'})`);
+    return items.sort((a, b) => a.date.localeCompare(b.date) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
   }
 
   /**

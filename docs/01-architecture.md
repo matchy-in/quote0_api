@@ -2,187 +2,115 @@
 
 ## Overview
 
-Quote0 API is a lightweight serverless microservice designed to aggregate and display daily events on a Quote/0 reminder device, with automatic integration of bin collection schedules. It uses a **push-only** architecture where Lambda functions actively push updates to the Quote/0 device.
+Quote0 API is a lightweight serverless microservice that drives two Quote/0 (Mindreset Dot) devices through the **Canvas API**:
+
+- **Schedule device** `48F6EE55503C` (`SCHEDULE_DEVICE`): today's weekly-schedule rows (title row + 4 rows chosen from the current time).
+- **Dashboard device** `48F6EE543F1C` (`DASHBOARD_DEVICE`): date + weather (max/min), the next 3 upcoming events and tomorrow's bin reminder.
+
+It uses a **push-only** architecture: Lambda functions actively push to the devices; the devices never call this API. See [../flowchart.mmd](../flowchart.mmd) for the overall flow.
 
 ## Architecture Diagram
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│                    Quote0 Microservice (AWS)                      │
-│                                                                  │
-│  ┌────────────────────────────────────────────────────────┐     │
-│  │         Scheduled Service (EventBridge Cron)           │     │
-│  │         Trigger: 01:10 UTC daily                       │     │
-│  │                                                        │     │
-│  │  1. Fetch bin collections from Reading API             │     │
-│  │  2. Store in DynamoDB bin_collection table              │     │
-│  │  3. Query tomorrow's bins from DB                      │     │
-│  │  4. Query today's events from DB                       │     │
-│  │  5. Format display data                                │     │
-│  │  6. Push to Quote/0 device                             │     │
-│  └────────────────────────────────────────────────────────┘     │
-│                                                                  │
-│  ┌────────────────────────────────────────────────────────┐     │
-│  │         POST /api/events                               │     │
-│  │         Authorization: Bearer <API_AUTH_TOKEN>          │     │
-│  │         (iPhone app / PC - single event creation)      │     │
-│  │                                                        │     │
-│  │  1. Authorize request                                  │     │
-│  │  2. Upsert event to DynamoDB                           │     │
-│  │  3. Query bins + events, format, push to Quote/0       │     │
-│  └────────────────────────────────────────────────────────┘     │
-│                                                                  │
-│  ┌────────────────────────────────────────────────────────┐     │
-│  │         POST /api/events/batch                         │     │
-│  │         Authorization: Bearer <API_AUTH_TOKEN>          │     │
-│  │         (iPhone app / PC - batch event creation)       │     │
-│  │                                                        │     │
-│  │  1. Authorize request                                  │     │
-│  │  2. Validate and upsert all events to DynamoDB         │     │
-│  │  3. Query bins + events, format, push to Quote/0       │     │
-│  └────────────────────────────────────────────────────────┘     │
-│                                                                  │
-│  ┌────────────────────────────────────────────────────────┐     │
-│  │         Core Services                                  │     │
-│  │                                                        │     │
-│  │  ┌──────────────────────────────────────────────┐     │     │
-│  │  │  Bin Collection Service                      │     │     │
-│  │  │  - Fetch from Reading Council API            │     │     │
-│  │  │  - Filter for tomorrow's collections         │     │     │
-│  │  │  - Map service names to friendly format      │     │     │
-│  │  └──────────────────────────────────────────────┘     │     │
-│  │                                                        │     │
-│  │  ┌──────────────────────────────────────────────┐     │     │
-│  │  │  Bin Collection DB Service                   │     │     │
-│  │  │  - Store collections in DynamoDB             │     │     │
-│  │  │  - Query by date                             │     │     │
-│  │  │  - Get tomorrow's collections                │     │     │
-│  │  └──────────────────────────────────────────────┘     │     │
-│  │                                                        │     │
-│  │  ┌──────────────────────────────────────────────┐     │     │
-│  │  │  DynamoDB Service (Events)                   │     │     │
-│  │  │  - Query events for specific date            │     │     │
-│  │  │  - Create / update / upsert events           │     │     │
-│  │  │  - Batch event creation                      │     │     │
-│  │  └──────────────────────────────────────────────┘     │     │
-│  │                                                        │     │
-│  │  ┌──────────────────────────────────────────────┐     │     │
-│  │  │  Display Formatter                           │     │     │
-│  │  │  - Format date header                        │     │     │
-│  │  │  - Format message (events + bins)            │     │     │
-│  │  │  - Enforce character limits                  │     │     │
-│  │  │  - Sanitize special characters               │     │     │
-│  │  └──────────────────────────────────────────────┘     │     │
-│  │                                                        │     │
-│  │  ┌──────────────────────────────────────────────┐     │     │
-│  │  │  Quote/0 Client                              │     │     │
-│  │  │  - Send formatted data to Quote/0 text API   │     │     │
-│  │  │  - Bearer token authentication               │     │     │
-│  │  │  - Handle errors and retries                 │     │     │
-│  │  └──────────────────────────────────────────────┘     │     │
-│  └────────────────────────────────────────────────────────┘     │
-│                                                                  │
-│  ┌────────────────────────────────────────────────────────┐     │
-│  │         DynamoDB Tables                                │     │
-│  │                                                        │     │
-│  │  events:                                               │     │
-│  │    PK: date (YYYY-MM-DD), SK: id (UUID)               │     │
-│  │    Fields: event, created_at, updated_at, ttl          │     │
-│  │                                                        │     │
-│  │  bin_collection:                                       │     │
-│  │    PK: date (YYYY-MM-DD), SK: service                 │     │
-│  │    Fields: day, round, schedule, updated_at, ttl       │     │
-│  └────────────────────────────────────────────────────────┘     │
-└──────────────────────────────────────────────────────────────────┘
-                           │
-                           │ External APIs
-                           │
-        ┌──────────────────┴──────────────────┐
-        │                                     │
-        v                                     v
-┌────────────────────┐              ┌────────────────────┐
-│ Reading Council    │              │ Quote/0 Device     │
-│ Bin Collection API │              │ Text API           │
-│                    │              │                    │
-│ GET /collections/  │              │ POST /text         │
-│     {uprn}         │              │ (Bearer auth)      │
-└────────────────────┘              └────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
+│                      Quote0 Microservice (AWS)                        │
+│                                                                      │
+│  EventBridge (UTC)                                                   │
+│  ┌────────────────────────────────────────────────────────────┐     │
+│  │ quote0-api-scheduled-update-hourly   cron(0 * * * ? *)     │     │
+│  │   scheduledUpdate                                          │     │
+│  │   1. Fetch bin collections (Reading API)                   │     │
+│  │   2. Store in bin-collection table                         │     │
+│  │   3. Query tomorrow's bins                                 │     │
+│  │   4. Read today's schedule, pick 4 rows from current time, │     │
+│  │      push to SCHEDULE_DEVICE (48F6EE55503C)                │     │
+│  ├────────────────────────────────────────────────────────────┤     │
+│  │ quote0-api-publish-events-daily      cron(10 1 * * ? *)    │     │
+│  │   scheduledPublishEvents                                   │     │
+│  │   Rebuild dashboard (weather, next 3 events, bin reminder) │     │
+│  │   and push to DASHBOARD_DEVICE (48F6EE543F1C)              │     │
+│  └────────────────────────────────────────────────────────────┘     │
+│                                                                      │
+│  HTTP API (Authorization: Bearer <API_AUTH_TOKEN>)                   │
+│  ┌────────────────────────────────────────────────────────────┐     │
+│  │ POST /api/events            create/upsert one event        │     │
+│  │ POST /api/events/batch      create up to 100 events        │     │
+│  │      -> both refresh the dashboard device afterwards       │     │
+│  │ POST /api/events/publish    rebuild dashboard, push to the │     │
+│  │                             given devices (required)       │     │
+│  │ POST /api/schedule          save Mon-Sun (max 20 items/day)│     │
+│  │ GET  /api/schedule          read the schedule              │     │
+│  │ POST /api/schedule/publish  push a day's 4 rows to Canvas  │     │
+│  └────────────────────────────────────────────────────────────┘     │
+│                                                                      │
+│  Core services                                                       │
+│  - binCollectionService / binCollectionDbService                     │
+│  - dynamoDbService (events, getUpcomingEvents)                       │
+│  - scheduleDbService (weekly schedule)                               │
+│  - schedulePublishService (today's 4 rows -> schedule device)        │
+│  - dashboardService + weatherService (dashboard -> dashboard device) │
+│  - quote0CanvasService (Canvas payloads, retries, device serials)    │
+│                                                                      │
+│  DynamoDB tables                                                     │
+│  - quote0-api-events           PK date, SK id (TTL 90 days)          │
+│  - quote0-api-bin-collection   PK date, SK service (TTL)             │
+│  - quote0-api-schedule         PK day (no TTL)                       │
+└──────────────────────────────────────────────────────────────────────┘
+          │ External APIs
+          v
+ Reading Council (bins)   Open-Meteo (weather)   Mindreset Canvas API (2 devices)
 ```
 
 ## Components
 
-### 1. Scheduled Service (EventBridge Cron)
+### 1. Hourly Scheduled Update (`scheduledUpdate`)
 
-**Purpose**: Proactively push updates to Quote/0 daily.
+**Rule**: `quote0-api-scheduled-update-hourly`, `cron(0 * * * ? *)` (every hour, UTC).
 
-**Trigger Time**: 01:10 UTC daily
-
-**Process Flow**:
 ```
-1. Triggered by EventBridge cron
-2. Fetch bin collection data from Reading Council API
-3. Store collections in DynamoDB bin_collection table
-4. Query tomorrow's bin collections from DB
-5. Query database for today's events
-6. Format display data
-7. Send POST request to Quote/0 Text API (with Bearer token)
-8. Log success/failure
+1. Fetch bin collections from the Reading Council API
+2. Store them in the bin-collection table
+3. Query tomorrow's collections
+4. Read today's schedule (Europe/London weekday), choose 4 rows from the current time
+5. Push the schedule screen to SCHEDULE_DEVICE via the Canvas API
 ```
 
-**Implementation**: AWS EventBridge with Lambda
+Success reflects the device push result. Implementation: `scheduledUpdateService` + `schedulePublishService`.
 
-### 2. POST /api/events Endpoint
+### 2. Daily Dashboard Refresh (`scheduledPublishEvents`)
 
-**Purpose**: Allow iPhone app or PC to create events, with immediate Quote/0 update.
+**Rule**: `quote0-api-publish-events-daily`, `cron(10 1 * * ? *)` (01:10 UTC).
 
-**Authorization**: `Authorization: Bearer <API_AUTH_TOKEN>` header required.
+Rebuilds the dashboard from stored data (no Reading API call): title `dd/mm Ddd` with weather and max/min on the right, next 3 events from today (future events show `dd/mm` + detail), tomorrow's bin reminder. Pushes to `DASHBOARD_DEVICE`.
 
-**Process Flow**:
+### 3. POST /api/events and POST /api/events/batch
+
+Authorize, validate, upsert to DynamoDB, then call `dashboardService.refresh()` so the dashboard device updates immediately.
+
 ```
 1. Validate Authorization header
 2. Parse and validate request body
-3. Upsert event to DynamoDB (update if exists for date, create if new)
-4. Query tomorrow's bins from DB
-5. Query today's events from DB
-6. Format and push display data to Quote/0
-7. Return created event with quote0_updated status
+3. Upsert event(s) to DynamoDB
+4. Rebuild dashboard and push to DASHBOARD_DEVICE
+5. Return result with quote0_updated status
 ```
 
-**Response**: 201 Created (success), 401 (no auth), 403 (bad token), 400/422 (validation error)
+Responses: 201 (success), 207 (batch partial), 401/403 (auth), 400/422 (validation).
 
-### 3. POST /api/events/batch Endpoint
+### 4. POST /api/events/publish
 
-**Purpose**: Create multiple events (up to 100) in a single API call.
+Rebuilds the dashboard and pushes it to the `devices` supplied in the body (serial numbers; `devices` is required, otherwise 400). Creates no event.
 
-**Authorization**: `Authorization: Bearer <API_AUTH_TOKEN>` header required.
+### 5. Weekly Schedule APIs
 
-**Process Flow**:
-```
-1. Validate Authorization header
-2. Parse and validate all events in batch
-3. Upsert each event to DynamoDB
-4. Query tomorrow's bins from DB
-5. Query today's events from DB
-6. Format and push display data to Quote/0
-7. Return batch results with succeeded/failed counts
-```
+- `POST /api/schedule` / `GET /api/schedule`: save and read the Monday-Sunday schedule in the schedule table (`scheduleDbService`). Maximum 20 items per day; `time` is `HHMM-HHMM`; `task` up to 60 characters.
+- `POST /api/schedule/publish`: optional `date`, `day`, `devices` (default `SCHEDULE_DEVICE`) and `time`; pushes the title row (date, time, full weekday) plus 4 rows chosen by `selectRows`.
+- Details: [06-weekly-schedule.md](./06-weekly-schedule.md)
 
-**Response**: 201 (all success), 207 (partial), 401 (no auth), 403 (bad token), 400/422 (validation)
+### 6. Bin Collection Services
 
-### 4. Bin Collection Service
+`binCollectionService` fetches from the Reading Council API; `binCollectionDbService` stores and queries collections and maps service names:
 
-**Responsibilities**:
-- Fetch bin collection schedule from Reading Council API
-- Return raw collection data for storage
-
-### 5. Bin Collection DB Service
-
-**Responsibilities**:
-- Store bin collections in DynamoDB `bin_collection` table
-- Query collections by date
-- Get tomorrow's collections with friendly name mapping
-
-**Service Mapping**:
 ```javascript
 {
   'Domestic Waste Collection Service': 'Grey bin',
@@ -191,216 +119,104 @@ Quote0 API is a lightweight serverless microservice designed to aggregate and di
 }
 ```
 
-### 6. DynamoDB Service (Events)
+### 7. Events Service (`dynamoDbService`)
 
-**Responsibilities**:
-- Query events for specific date
-- Create, update, and upsert events
-- Batch event creation
-- Health check
+Create/update/upsert/batch events, query a date, and `getUpcomingEvents(fromDate, limit = 3, days = 30)` for the dashboard.
 
-**Events Table Schema**:
 ```
-Table Name: quote0-api-{stage}-events
+Table Name: quote0-api-events
 Partition Key: date (String, YYYY-MM-DD)
 Sort Key: id (String, UUID)
-Attributes:
-  - event (String): Event description
-  - created_at (String): ISO 8601 timestamp
-  - updated_at (String): ISO 8601 timestamp (if updated)
-  - ttl (Number): Unix timestamp for auto-deletion (90 days)
-Billing Mode: PAY_PER_REQUEST (on-demand)
+Attributes: event, created_at, updated_at, ttl (90 days)
+Billing Mode: PAY_PER_REQUEST
 ```
 
-### 7. Display Formatter
+### 8. Canvas Service (`quote0CanvasService`)
 
-**Responsibilities**:
-- Format data to match Quote/0 display constraints
-- Combine bin collection reminders and events into message
-- Enforce character limits
-- Sanitize special characters (e.g., `&` -> `+`)
-
-### 8. Quote/0 Client
-
-**Responsibilities**:
-- Send formatted display data to Quote/0 Text API
-- Include `Authorization: Bearer <QUOTE0_AUTH_TOKEN>` header
-- Handle connection errors
-- Retry logic for failed requests
-
-### 9. Weekly Schedule (Schedule DB + Quote/0 Canvas services)
-
-- `POST /api/schedule` / `GET /api/schedule`: save and read the Monday-Sunday schedule in the `schedule` table (`scheduleDbService`)
-- `POST /api/schedule/publish`: read one day and post date + two-column table to both Quote/0 devices through the Canvas API (`quote0CanvasService`)
-- Details: [06-weekly-schedule.md](./06-weekly-schedule.md)
+- Builds the Canvas `windowData` payloads (schedule and dashboard) with literal text rows (the Canvas API rejects `$for`/`get` helpers in row cells).
+- Resolves devices by serial number (`1`/`2` still work as shortcuts) and sends `Authorization: Bearer <QUOTE0_AUTH_TOKEN>`.
+- Retries up to 3 times on network errors, 5xx and 429.
+- Logs `[Quote0Canvas] POST <url>`, `Payload:` and `Response:` to CloudWatch.
 
 ## Data Flow
 
-### Scheduled Update Flow
+### Hourly schedule update
 
 ```
-EventBridge Trigger (01:10 UTC)
+EventBridge (every hour)
     |
-Scheduled Service Handler
+scheduledUpdate -> Reading API -> bin-collection table
     |
-    +--> Bin Collection Service
-    |       |
-    |   Reading Council API
-    |       |
-    |   [Fetch all upcoming collections]
-    |       |
-    +--> Bin Collection DB Service
-    |       |
-    |   [Store in DynamoDB bin_collection table]
-    |       |
-    |   [Query tomorrow's collections]
-    |       |
-    |   Return: [{service: "Red bin"}, {service: "Food waste"}]
-    |
-    +--> DynamoDB Service
-            |
-        Query events WHERE date = TODAY
-            |
-        Return: [event1, event2, ...]
-            |
-Display Formatter
-    |
-    [Generate date: "2026/02/10"]
-    [Generate message: "collect Red bin tmr\nevent1\nevent2"]
-    |
-Quote/0 Client (with Bearer auth)
-    |
-POST to Quote/0 Text API
-    |
-Quote/0 Device Display Updated
+schedulePublishService
+    |  read today's items from schedule table
+    |  selectRows(items, now, 4)
+    v
+quote0CanvasService.postSchedule -> Canvas API -> 48F6EE55503C
 ```
 
-### Event Creation Flow (POST /api/events)
+### Dashboard refresh (daily, event creation, /api/events/publish)
 
 ```
-iPhone App / PC
+trigger
     |
-POST /api/events
-Headers: Authorization: Bearer <API_AUTH_TOKEN>
-Body: { date: "2026/02/10", event: "Dentist 3pm" }
-    |
-Authorization Check
-    |
-    [Validate Bearer token]
-    |
-Validation
-    |
-    [Validate date format]
-    [Validate event text length]
-    |
-Upsert to DynamoDB
-    |
-    [Update if event exists for date, create if new]
-    |
-Query bins + events, format, push to Quote/0
-    |
-Return 201 Created with quote0_updated: true
+dashboardService.refresh()
+    |  weatherService (Open-Meteo)
+    |  dynamoDbService.getUpcomingEvents
+    |  binCollectionDbService (tomorrow)
+    v
+quote0CanvasService.postDashboard -> Canvas API -> 48F6EE543F1C
+```
+
+### Event creation (POST /api/events)
+
+```
+iPhone App / PC -> API Gateway -> authorize -> validate -> upsert event
+    -> dashboardService.refresh() -> 201 Created with quote0_updated
 ```
 
 ## Technology Stack
 
-### Runtime
-- **Node.js 18** with AWS Lambda
-- **Serverless Framework v3** for deployment and infrastructure
-
-### Database
-- **Amazon DynamoDB** (serverless, pay-per-request)
-  - `events` table: User-created events
-  - `bin_collection` table: Bin collection schedules
-  - `schedule` table: Weekly schedule (PK `day`, no TTL)
-  - Auto-scaling and high availability
-  - TTL for automatic data cleanup (90 days)
-
-### API
-- **AWS API Gateway HTTP API** for REST endpoints
-- **Bearer token authorization** on all HTTP endpoints
-
-### Scheduling
-- **AWS EventBridge** for cron-based scheduling (01:10 UTC daily)
-
-### External APIs
-- **Reading Council API**: Public REST API (no auth required)
-- **Quote/0 Text API**: Device-specific endpoint (Bearer auth required)
-- **Quote/0 Canvas API**: One endpoint per device (`QUOTE0_CANVAS_1_API`, `QUOTE0_CANVAS_2_API`), used by the weekly schedule publish
+- **Runtime**: Node.js 18 on AWS Lambda, Serverless Framework v3 (`useDotenv: true`)
+- **API**: API Gateway HTTP API, Bearer token on all HTTP endpoints
+- **Database**: DynamoDB (pay-per-request): events, bin-collection, schedule tables
+- **Scheduling**: EventBridge hourly and daily rules
+- **External APIs**: Reading Council (no auth), Open-Meteo (no auth), Mindreset Canvas API (one endpoint per device)
 
 ## Deployment Architecture
 
 ```
-┌─────────────────────────────────────────┐
-│  AWS EventBridge Rule                   │
-│  - 01:10 UTC -> Invoke Lambda           │
-└─────────────────┬───────────────────────┘
-                  │
-                  v
-┌─────────────────────────────────────────┐
-│  AWS Lambda Functions                   │
-│  - scheduledUpdate handler              │
-│  - POST /api/events handler             │
-│  - POST /api/events/batch handler       │
-│  - POST /test/scheduled-update (dev)    │
-│                                         │
-│  Authorization: Bearer <API_AUTH_TOKEN>  │
-│  (on HTTP endpoints only)               │
-└─────────────────┬───────────────────────┘
-                  │
-                  ├--> DynamoDB (events table)
-                  ├--> DynamoDB (bin_collection table)
-                  └--> External APIs (Reading Council, Quote/0)
+EventBridge rules (hourly, 01:10 UTC daily)
+        |
+        v
+Lambda: scheduledUpdate, scheduledPublishEvents,
+        createEvent, createEventsBatch, publishEvents,
+        saveSchedule, getSchedule, publishSchedule, testScheduledUpdate
+        |
+        +--> DynamoDB (events, bin-collection, schedule)
+        +--> Reading Council API, Open-Meteo
+        +--> Mindreset Canvas API (48F6EE55503C, 48F6EE543F1C)
 ```
+
+All resources use fixed names without a stage suffix (e.g. `quote0-api-createEvent`, table `quote0-api-events`).
 
 ## Scalability & Performance
 
-### Current Scale
-- **Users**: 1 household
-- **Requests**:
-  - Scheduled: 1 update/day
-  - Event creation: ~5-10 requests/day
-- **Total**: ~10-15 requests/day
-
-### Performance Targets
-- POST /api/events: < 2s response time (includes Quote/0 push)
-- POST /api/events/batch: < 5s response time
-- Scheduled update: Complete within 60 seconds
+- 1 household; about 24 hourly updates + 1 daily refresh + a few API calls per day.
+- HTTP handlers time out at 28 s; `scheduledPublishEvents` at 60 s.
 
 ## Error Handling
 
-### Bin Collection API Failure
-- **Strategy**: Use cached data from DynamoDB (previous fetch)
-- **Fallback**: Skip bin signature if no data available
-- **User Impact**: Minimal (signature just won't show)
-
-### Database Failure
-- **Strategy**: Return error response
-- **Logging**: Critical error alert
-- **User Impact**: No display update (retry at next schedule)
-
-### Quote/0 Device Unreachable
-- **Strategy**: Retry 3 times with exponential backoff
-- **Fallback**: Log failure, wait for next schedule
-- **User Impact**: Device shows stale data until next successful update
+- **Reading API failure**: the update fails and is retried at the next hourly run; stored bin data stays available.
+- **Weather failure**: the weather text is left blank; the dashboard is still pushed.
+- **Database failure**: error response and log; the device keeps its last screen.
+- **Device unreachable**: 3 retries with backoff; a failed push gives `success: false` (scheduled jobs) or `502` (publish APIs).
 
 ## Security
 
-### API Authorization
-- **Bearer Token**: All HTTP endpoints require `Authorization: Bearer <API_AUTH_TOKEN>`
-- **401 Unauthorized**: Missing Authorization header
-- **403 Forbidden**: Invalid token
-- **Scheduled triggers**: No auth needed (internal EventBridge)
-- **Local dev**: Auth skipped if `API_AUTH_TOKEN` is empty
-
-### Outbound Authentication
-- **Quote/0 Text API and Canvas API**: `Authorization: Bearer <QUOTE0_AUTH_TOKEN>`
-
-### Infrastructure Security
-- **IAM roles**: Minimal required permissions for Lambda
-- **DynamoDB**: Encryption at rest
-- **HTTPS**: All API Gateway traffic over HTTPS
-- **Secrets**: Environment variables, never hardcoded
+- **Bearer token**: all HTTP endpoints require `Authorization: Bearer <API_AUTH_TOKEN>` (401 missing, 403 invalid). Local dev skips auth if `API_AUTH_TOKEN` is empty.
+- **Scheduled triggers**: internal EventBridge, no auth.
+- **Outbound**: Canvas API uses `Authorization: Bearer <QUOTE0_AUTH_TOKEN>`.
+- **Infrastructure**: minimal IAM, DynamoDB encryption at rest, HTTPS only, secrets in environment variables.
 
 ---
 

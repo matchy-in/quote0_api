@@ -1,4 +1,4 @@
-﻿# Quote0 API - Complete Serverless Package
+# Quote0 API - Complete Serverless Package
 
 ## What's Been Created
 
@@ -15,8 +15,8 @@
 - **src/services/dynamoDbService.js** - DynamoDB operations for events (AWS SDK v3)
 - **src/services/binCollectionDbService.js** - DynamoDB operations for bin collections
 - **src/services/binCollectionService.js** - Reading Council API integration
-- **src/services/displayFormatterService.js** - Quote/0 display formatting
-- **src/services/quote0ClientService.js** - Quote/0 device communication (with Bearer auth)
+- **src/services/dashboardService.js** - Dashboard screen (weather, next 3 events, bin)
+- **src/services/quote0CanvasService.js** - Quote/0 Canvas API client (Bearer auth)
 - **src/services/scheduledUpdateService.js** - Scheduled update orchestration
 
 ### Complete Documentation
@@ -51,7 +51,7 @@ AWS EventBridge (Cron schedule)
 ```
 
 ### Key Features
-- **Push-only architecture** - Lambda pushes to Quote/0 via official Text API
+- **Push-only architecture** - Lambda pushes to the two Quote/0 devices via the Canvas API
 - **No servers to manage** - Fully serverless
 - **API Authorization** - Bearer token on all HTTP endpoints
 - **Auto-scaling** - Handles any traffic
@@ -68,7 +68,6 @@ AWS EventBridge (Cron schedule)
 Create `.env` file:
 ```bash
 UPRN=310022781
-QUOTE0_TEXT_API=https://dot.mindreset.tech/api/authV2/open/device/YOUR_DEVICE_ID/text
 QUOTE0_AUTH_TOKEN=your_quote0_device_token
 # Quote/0 Canvas API (weekly schedule, 2 devices; uses QUOTE0_AUTH_TOKEN)
 QUOTE0_CANVAS_1_API=https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/canvas
@@ -89,14 +88,14 @@ npm install
 aws configure
 
 # Deploy
-npm run deploy:dev
+npm run deploy
 ```
 
 You'll get:
 - API Gateway URL
 - DynamoDB table names (events + bin_collection + schedule)
 - Lambda function ARNs
-- EventBridge rule configured (01:10 UTC daily)
+- EventBridge rules configured (`quote0-api-scheduled-update-hourly` every hour, `quote0-api-publish-events-daily` 01:10 UTC)
 
 ### 4. Test Endpoints (2 minutes)
 
@@ -138,15 +137,15 @@ aws events list-rules --name-prefix quote0-api
 | Resource | Name | Purpose |
 |----------|------|---------|
 | **Lambda Functions** | | |
-| - createEvent | `quote0-api-dev-createEvent` | POST /api/events handler |
-| - createEventsBatch | `quote0-api-dev-createEventsBatch` | POST /api/events/batch handler |
-| - scheduledUpdate | `quote0-api-dev-scheduledUpdate` | Scheduled push to Quote/0 |
-| - testScheduledUpdate | `quote0-api-dev-testScheduledUpdate` | Dev test trigger |
+| - createEvent | `quote0-api-createEvent` | POST /api/events handler |
+| - createEventsBatch | `quote0-api-createEventsBatch` | POST /api/events/batch handler |
+| - scheduledUpdate | `quote0-api-scheduledUpdate` | Scheduled push to Quote/0 |
+| - testScheduledUpdate | `quote0-api-testScheduledUpdate` | Test trigger |
 | **DynamoDB Tables** | | |
-| - Events | `quote0-api-dev-events` | Event storage |
-| - Bin Collection | `quote0-api-dev-bin-collection` | Bin schedule storage |
+| - Events | `quote0-api-events` | Event storage |
+| - Bin Collection | `quote0-api-bin-collection` | Bin schedule storage |
 | **EventBridge Rules** | | |
-| - Schedule 01:10 | `quote0-api-dev-schedule-0110` | Daily trigger |
+| - Schedule hourly | `quote0-api-scheduled-update-hourly` | Hourly trigger |
 | **API Gateway** | | |
 | - HTTP API | Auto-generated URL | REST API endpoints |
 | **IAM Roles** | | |
@@ -155,7 +154,8 @@ aws events list-rules --name-prefix quote0-api
 ### Scheduled Updates
 
 The system automatically pushes to Quote/0 at:
-- **01:10 UTC** - Daily bin collection sync and display update
+- **Every hour** - Bin collection sync and today's schedule (4 rows from the current time) to `48F6EE55503C`
+- **01:10 UTC** - Dashboard refresh (weather, next 3 events, bin reminder) to `48F6EE543F1C`
 
 Additionally, Quote/0 is updated immediately when events are created via the API.
 
@@ -199,10 +199,10 @@ After deployment, verify:
 - [ ] POST /api/events/batch returns 201 with batch results
 - [ ] Requests without Authorization header return 401
 - [ ] Requests with wrong token return 403
-- [ ] Check DynamoDB events table has data: `aws dynamodb scan --table-name quote0-api-dev-events`
+- [ ] Check DynamoDB events table has data: `aws dynamodb scan --table-name quote0-api-events`
 - [ ] Check EventBridge rule exists: `aws events list-rules --name-prefix quote0-api`
 - [ ] View Lambda logs: `npm run logs`
-- [ ] Test scheduled update: `serverless invoke --function scheduledUpdate --stage dev`
+- [ ] Test scheduled update: `serverless invoke --function scheduledUpdate`
 
 ---
 
@@ -241,7 +241,8 @@ After deployment, verify:
 
 ### External Integrations
 - **Reading Council Bin API** - Waste collection schedules
-- **Quote/0 Text API** - Device display updates (with Bearer auth)
+- **Mindreset Canvas API** - Device display updates (one endpoint per device, Bearer auth)
+- **Open-Meteo** - Weather for the dashboard
 
 ---
 
@@ -253,7 +254,7 @@ You're ready when:
 - POST /api/events creates events in DynamoDB and updates Quote/0
 - POST /api/events/batch creates batch events
 - Unauthorized requests are rejected (401/403)
-- EventBridge rule is enabled (01:10 UTC)
+- EventBridge rules are enabled (hourly and 01:10 UTC daily)
 - Lambda logs show scheduled updates running
 - Quote/0 device shows correct data
 
@@ -271,17 +272,17 @@ Ensure you're sending `Authorization: Bearer YOUR_API_AUTH_TOKEN` header.
 
 ### Scheduled updates not running
 ```bash
-aws events list-rules --name-prefix quote0-api-dev
-aws events describe-rule --name quote0-api-dev-schedule-0110
+aws events list-rules --name-prefix quote0-api
+aws events describe-rule --name quote0-api-scheduled-update-hourly
 ```
 
 ### DynamoDB access errors
 ```bash
-aws iam get-role --role-name quote0-api-dev-us-east-1-lambdaRole
+aws iam get-role --role-name quote0-api-prod-us-east-1-lambdaRole
 ```
 
 ### Quote/0 not updating
-1. Check `QUOTE0_TEXT_API` environment variable is set
+1. Check `QUOTE0_CANVAS_1_API` / `QUOTE0_CANVAS_2_API` and the device serials (`SCHEDULE_DEVICE`, `DASHBOARD_DEVICE`) are set
 2. Check `QUOTE0_AUTH_TOKEN` is correct
 3. Verify device is reachable
 4. Check Lambda logs for errors

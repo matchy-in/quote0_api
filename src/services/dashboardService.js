@@ -43,8 +43,8 @@ class DashboardService {
       }).format(now)}`, // e.g. "22/11 Sun"
       weather: weather ? weather.text : '',
       events: upcoming.map(e => ({
-        // today's events show detail only; future events show "dd/mm" + detail
-        date: e.date === today ? '' : `${e.date.slice(8, 10)}/${e.date.slice(5, 7)}`,
+        // every event shows "dd/mm" + detail
+        date: `${e.date.slice(8, 10)}/${e.date.slice(5, 7)}`,
         text: String(e.event).replace(/\s*\n\s*/g, ' ')
       })),
       bin: names.length ? `Collect ${names.join(', ')} tmr` : ''

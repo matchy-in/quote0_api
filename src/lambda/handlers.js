@@ -3,7 +3,7 @@
  * 
  * Handles:
  * - POST /api/events - iPhone app creates events and updates Quote/0
- * - Scheduled updates - EventBridge triggers at 01:10 UTC daily
+ * - Scheduled updates - EventBridge triggers every hour
  */
 
 const dynamoDbService = require('../services/dynamoDbService');
@@ -383,7 +383,7 @@ exports.createEventsBatch = async (event) => {
 
 /**
  * Scheduled Update
- * Triggered by EventBridge at 01:10, 07:10, 12:10, 17:10 UTC
+ * Triggered by EventBridge every hour (cron(0 * * * ? *))
  */
 exports.scheduledUpdate = async (event) => {
   console.log('='.repeat(80));
@@ -457,15 +457,7 @@ function validateItems(items, label) {
   return null;
 }
 
-// Choose up to `max` rows: start at the first item that has not finished yet (end > now),
-// and if fewer than `max` remain, back-fill with the preceding items so the screen stays full.
-function selectRows(items, nowHHMM, max) {
-  const sorted = [...items].sort((a, b) => a.time.localeCompare(b.time));
-  let start = sorted.findIndex(it => it.time.split('-')[1] > nowHHMM);
-  if (start === -1) start = Math.max(0, sorted.length - max); // day is over: show the last rows
-  start = Math.max(0, Math.min(start, sorted.length - max));
-  return sorted.slice(start, start + max);
-}
+const { selectRows } = require('../services/schedulePublishService');
 
 /**
  * POST /api/schedule
@@ -493,6 +485,31 @@ exports.saveSchedule = async (event) => {
     return json(201, { message: 'Schedule saved', days: saved });
   } catch (e) {
     console.error('[POST /api/schedule] Error:', e);
+    return json(500, { error: 'Internal server error', message: e.message });
+  }
+};
+
+/**
+ * GET /api/events                          -> all events (sorted by date)
+ * GET /api/events?from=2026-12-01&to=2026-12-31 -> events within a date range (either bound optional)
+ */
+exports.getEvents = async (event) => {
+  const authError = authorize(event);
+  if (authError) return authError;
+
+  try {
+    const norm = v => (v ? String(v).replace(/\//g, '-') : undefined);
+    const from = norm(event.queryStringParameters?.from);
+    const to = norm(event.queryStringParameters?.to);
+    for (const [name, v] of [['from', from], ['to', to]]) {
+      if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+        return json(400, { error: 'Bad Request', message: `Invalid ${name} date. Use YYYY/MM/DD or YYYY-MM-DD` });
+      }
+    }
+    const events = await dynamoDbService.getAllEvents({ from, to });
+    return json(200, { count: events.length, events });
+  } catch (e) {
+    console.error('[GET /api/events] Error:', e);
     return json(500, { error: 'Internal server error', message: e.message });
   }
 };
@@ -567,8 +584,8 @@ exports.publishEvents = async (event) => {
 };
 /**
  * POST /api/schedule/publish
- * Body (all optional): { "date": "2026-11-20", "day": "friday", "devices": [1, 2] }
- * Defaults to today (Europe/London) and the schedule device (SCHEDULE_DEVICE). Pushes date + 2-column table to Canvas API.
+ * Body: { "devices": ["48F6EE55503C"], "date": "2026-11-20" (optional), "day": "friday" (optional), "time": "1530" (optional) }
+ * `devices` (device serial numbers) is required, otherwise 400. Defaults to today (Europe/London). Pushes date + 2-column table to Canvas API.
  */
 exports.publishSchedule = async (event) => {
   const authError = authorize(event);
@@ -594,7 +611,13 @@ exports.publishSchedule = async (event) => {
       return json(400, { error: 'Bad Request', message: 'day must be one of: ' + scheduleDbService.days.join(', ') });
     }
 
-    const devices = body.devices || [quote0CanvasService.scheduleDevice()];
+    if (body.devices === undefined || body.devices === null) {
+      return json(400, {
+        error: 'Bad Request',
+        message: `Missing required field: devices (array of device serial numbers: ${quote0CanvasService.deviceSerials().join(', ')})`
+      });
+    }
+    const devices = body.devices;
     const devicesError = validateDevices(devices);
     if (devicesError) return devicesError;
 
@@ -639,20 +662,20 @@ exports.publishSchedule = async (event) => {
 
 
 /**
- * Hourly dashboard refresh
- * Triggered by EventBridge every hour. Rebuilds the dashboard (weather, next 3 events,
+ * Daily dashboard refresh
+ * Triggered by EventBridge daily at 01:10 UTC. Rebuilds the dashboard (weather, next 3 events,
  * tomorrow's bin) from stored data and pushes it to the dashboard device (DASHBOARD_DEVICE).
  * Unlike scheduledUpdate it does not call the Reading Council API.
  */
 exports.scheduledPublishEvents = async (event) => {
-  console.log('[Hourly Dashboard] Triggered by EventBridge at', new Date().toISOString());
+  console.log('[Daily Dashboard] Triggered by EventBridge at', new Date().toISOString());
   try {
     const { data, results } = await dashboardService.refresh();
     const success = Object.values(results).every(r => r.success);
-    console.log('[Hourly Dashboard] Result:', JSON.stringify({ success, results }));
+    console.log('[Daily Dashboard] Result:', JSON.stringify({ success, results }));
     return { statusCode: success ? 200 : 502, body: JSON.stringify({ success, dashboard: data, results }) };
   } catch (error) {
-    console.error('[Hourly Dashboard] Fatal error:', error.message);
+    console.error('[Daily Dashboard] Fatal error:', error.message);
     return { statusCode: 500, body: JSON.stringify({ success: false, error: error.message }) };
   }
 };

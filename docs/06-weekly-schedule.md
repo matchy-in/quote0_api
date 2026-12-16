@@ -1,4 +1,4 @@
-﻿# Weekly Schedule & Canvas API
+# Weekly Schedule & Canvas API
 
 Stores a Monday-Sunday schedule in DynamoDB and posts a day's schedule (date + two-column table) to two Quote/0 devices through the [Canvas API](https://dot.mindreset.tech/docs/service/open/canvas_api).
 
@@ -21,7 +21,7 @@ Both use `Authorization: Bearer <QUOTE0_AUTH_TOKEN>` (the Dot. app API key, `dot
 
 ## DynamoDB table
 
-`quote0-api-<stage>-schedule` - primary key `day` (`monday` ... `sunday`). Item: `{ day, items: [{ time, task }], updated_at }`. No TTL.
+`quote0-api-schedule` - primary key `day` (`monday` ... `sunday`). Item: `{ day, items: [{ time, task }], updated_at }`. No TTL.
 
 ## Endpoints
 
@@ -53,13 +53,13 @@ Response `201`: `{ "message": "Schedule saved", "days": ["monday"] }`
 
 ### POST /api/schedule/publish
 
-Body (all optional):
+Body: `devices` is **required** (a request without it returns `400`); the other fields are optional.
 
 | Field | Default | Notes |
 |-------|---------|-------|
 | `date` | today (Europe/London) | `YYYY-MM-DD` or `YYYY/MM/DD` |
 | `day` | weekday of `date` | override to publish another day's schedule |
-| `devices` | `SCHEDULE_DEVICE` (`48F6EE55503C`) | array of device serial numbers, e.g. `["48F6EE55503C"]`; the serials come from `QUOTE0_CANVAS_1_API` / `QUOTE0_CANVAS_2_API`. `1` and `2` still work as shortcuts. Device `48F6EE543F1C` shows the dashboard, so publishing there replaces it. |
+| `devices` | none (required) | array of device serial numbers, e.g. `["48F6EE55503C"]`; the serials come from `QUOTE0_CANVAS_1_API` / `QUOTE0_CANVAS_2_API`. `1` and `2` still work as shortcuts. Device `48F6EE543F1C` shows the dashboard, so publishing there replaces it. |
 | `time` | now (Europe/London) | `HHMM` or `HH:MM`, overrides "now" for testing |
 
 Responses:
@@ -83,8 +83,7 @@ Responses:
 
 ## Rows shown
 
-Only 4 rows fit on the screen. Publish shows the current item (first one whose end time is later than now) and the next three. If fewer than 4 remain, earlier items fill the screen; after the last item the final 4 are shown. A `date` other than today starts from the first item. The response includes 
-ow`, `shown` (what was sent) and `items` (the full day).
+Only 4 rows fit on the screen. Publish shows the current item (first one whose end time is later than now) and the next three. If fewer than 4 remain, earlier items fill the screen; after the last item the final 4 are shown. A `date` other than today starts from the first item. The response includes `now`, `shown` (what was sent) and `items` (the full day).
 
 ## Canvas payload
 
@@ -103,7 +102,7 @@ Notes:
 
 - Posts go to the device's **loop** list. Fixed-list items need `taskType: "fixed"` and a `taskKey`, and are not refreshed early by `refreshNow` (not implemented).
 - Each device accepts one immediate refresh every 2 seconds; a `429` is retried using `Retry-After`. Up to 3 attempts for network errors, 5xx and 429.
-- Publishing is manual; there is no timer yet.
+- The hourly EventBridge job also publishes today's schedule to `SCHEDULE_DEVICE`; this endpoint is for manual publishes.
 
-Which device shows what is set by two serial-number variables (defaults in `serverless.yml`): `SCHEDULE_DEVICE` = `48F6EE55503C` (weekly schedule) and `DASHBOARD_DEVICE` = `48F6EE543F1C` (dashboard from the EventBridge job and event creation).
+Which device shows what is set by two serial-number variables (defaults in `serverless.yml`): `SCHEDULE_DEVICE` = `48F6EE55503C` (weekly schedule) and `DASHBOARD_DEVICE` = `48F6EE543F1C` (dashboard from the daily EventBridge job and event creation). The hourly EventBridge job (`scheduledUpdate`) also refreshes the schedule screen on `SCHEDULE_DEVICE` with today's 4 rows based on the current time.
 

@@ -1,4 +1,4 @@
-﻿# Quote0 API - Quick Start Guide
+# Quote0 API - Quick Start Guide
 
 Get your serverless Quote0 API running in **under 10 minutes**!
 
@@ -32,9 +32,6 @@ Create `.env` file (copy from `.env.example`):
 # Required: Your UPRN for bin collection API
 UPRN=310022781
 
-# Required: Quote/0 device text API endpoint
-QUOTE0_TEXT_API=https://dot.mindreset.tech/api/authV2/open/device/YOUR_DEVICE_ID/text
-
 # Required: Quote/0 device bearer token
 QUOTE0_AUTH_TOKEN=your_quote0_bearer_token
 # Quote/0 Canvas API (weekly schedule, 2 devices; uses QUOTE0_AUTH_TOKEN)
@@ -49,7 +46,7 @@ READING_API_URL=https://api.reading.gov.uk/api/collections
 CACHE_TTL_HOURS=12
 ```
 
-**Note:** If you don't have a Quote/0 device yet, leave `QUOTE0_TEXT_API` empty - the API will still work for testing.
+**Note:** If you don't have a Quote/0 device yet, leave `QUOTE0_AUTH_TOKEN` empty - the API will still work for testing.
 
 ---
 
@@ -57,12 +54,12 @@ CACHE_TTL_HOURS=12
 
 ```bash
 # Deploy to development environment
-npm run deploy:dev
+npm run deploy
 ```
 
 **Expected Output:**
 ```
-Service deployed to stack quote0-api-dev
+Service deployed to stack quote0-api-prod
 
 endpoints:
   POST - https://abc123.execute-api.us-east-1.amazonaws.com/api/events
@@ -70,14 +67,14 @@ endpoints:
   POST - https://abc123.execute-api.us-east-1.amazonaws.com/test/scheduled-update
 
 functions:
-  createEvent: quote0-api-dev-createEvent
-  createEventsBatch: quote0-api-dev-createEventsBatch
-  scheduledUpdate: quote0-api-dev-scheduledUpdate
-  testScheduledUpdate: quote0-api-dev-testScheduledUpdate
+  createEvent: quote0-api-createEvent
+  createEventsBatch: quote0-api-createEventsBatch
+  scheduledUpdate: quote0-api-scheduledUpdate
+  testScheduledUpdate: quote0-api-testScheduledUpdate
 
 resources:
-  EventsTable: quote0-api-dev-events (DynamoDB)
-  BinCollectionTable: quote0-api-dev-bin-collection (DynamoDB)
+  EventsTable: quote0-api-events (DynamoDB)
+  BinCollectionTable: quote0-api-bin-collection (DynamoDB)
 ```
 
 **That's it! Your API is live!**
@@ -129,17 +126,18 @@ curl -X POST https://YOUR-API-URL.execute-api.us-east-1.amazonaws.com/api/events
 ### Verify Event in DynamoDB
 
 ```bash
-aws dynamodb scan --table-name quote0-api-dev-events
+aws dynamodb scan --table-name quote0-api-events
 ```
 
 ---
 
 ## Step 5: Configure Quote/0 Device
 
-The Quote/0 device receives updates via the scheduled Lambda function (01:10 UTC daily) and immediately after events are created. No device configuration is needed to point at this API -- the system pushes to the device.
+The Quote/0 devices receive updates via the scheduled Lambda functions (hourly schedule screen on `48F6EE55503C`, daily 01:10 UTC dashboard on `48F6EE543F1C`) and the dashboard immediately after events are created. No device configuration is needed to point at this API -- the system pushes to the device.
 
 The system pushes updates to Quote/0 at:
-- **01:10 UTC** - Daily scheduled sync
+- **Every hour** - Bin sync + today's schedule (4 rows) to `48F6EE55503C`
+- **01:10 UTC** - Dashboard refresh to `48F6EE543F1C`
 - **On event creation** - Immediate push after POST /api/events or POST /api/events/batch
 
 ---
@@ -153,27 +151,27 @@ The system pushes updates to Quote/0 at:
 npm run logs
 
 # Or manually
-aws logs tail /aws/lambda/quote0-api-dev-scheduledUpdate --follow
+aws logs tail /aws/lambda/quote0-api-scheduledUpdate --follow
 ```
 
 ### View All Functions
 
 ```bash
 # List deployed functions
-serverless info --stage dev
+serverless info
 
 # Invoke scheduled update manually (for testing)
-serverless invoke --function scheduledUpdate --stage dev
+serverless invoke --function scheduledUpdate
 ```
 
 ### View DynamoDB Tables
 
 ```bash
 # List all events
-aws dynamodb scan --table-name quote0-api-dev-events
+aws dynamodb scan --table-name quote0-api-events
 
 # List bin collections
-aws dynamodb scan --table-name quote0-api-dev-bin-collection
+aws dynamodb scan --table-name quote0-api-bin-collection
 ```
 
 ---
@@ -184,18 +182,18 @@ When ready for production:
 
 ```bash
 # Deploy to production
-npm run deploy:prod
+npm run deploy
 
 # View production info
-serverless info --stage prod
+serverless info
 
 # View production logs
-aws logs tail /aws/lambda/quote0-api-prod-scheduledUpdate --follow
+aws logs tail /aws/lambda/quote0-api-scheduledUpdate --follow
 ```
 
 **Production checklist:**
 - [ ] Set `API_AUTH_TOKEN` to a strong random secret
-- [ ] Configure `QUOTE0_TEXT_API` with production device URL
+- [ ] Configure `QUOTE0_CANVAS_1_API` / `QUOTE0_CANVAS_2_API` with the device Canvas URLs
 - [ ] Set `QUOTE0_AUTH_TOKEN` with production device token
 - [ ] Test all endpoints thoroughly
 - [ ] Verify EventBridge schedule is enabled
@@ -213,7 +211,7 @@ git pull
 npm install
 
 # Redeploy
-npm run deploy:dev  # or deploy:prod
+npm run deploy
 ```
 
 ---
@@ -224,10 +222,10 @@ To remove the entire deployment:
 
 ```bash
 # Remove development deployment
-npm run remove:dev
+npm run remove
 
 # Remove production deployment
-npm run remove:prod
+npm run remove
 ```
 
 **Warning:** This will delete:
@@ -255,7 +253,7 @@ aws configure
 ```bash
 # View CloudFormation stack events
 aws cloudformation describe-stack-events \
-  --stack-name quote0-api-dev \
+  --stack-name quote0-api-prod \
   --max-items 10
 ```
 
@@ -264,10 +262,10 @@ aws cloudformation describe-stack-events \
 **Solution:** Check EventBridge rules
 ```bash
 # List rules
-aws events list-rules --name-prefix quote0-api-dev
+aws events list-rules --name-prefix quote0-api
 
 # Check if rule is enabled
-aws events describe-rule --name quote0-api-dev-schedule-0110
+aws events describe-rule --name quote0-api-scheduled-update-hourly
 ```
 
 ### Issue: 401 Unauthorized on API calls
@@ -275,16 +273,16 @@ aws events describe-rule --name quote0-api-dev-schedule-0110
 **Solution:**
 1. Check that `API_AUTH_TOKEN` is set in your environment / `.env` file
 2. Ensure you're sending the `Authorization: Bearer <token>` header
-3. Redeploy if you changed the `.env` file: `npm run deploy:dev`
+3. Redeploy if you changed the `.env` file: `npm run deploy`
 
 ### Issue: Quote/0 device not updating
 
 **Solution:**
-1. Check `QUOTE0_TEXT_API` environment variable is set
+1. Check `QUOTE0_CANVAS_1_API` / `QUOTE0_CANVAS_2_API` environment variables are set
 2. Check `QUOTE0_AUTH_TOKEN` is correct
 3. Check Lambda logs for errors:
    ```bash
-   aws logs tail /aws/lambda/quote0-api-dev-scheduledUpdate --since 1h
+   aws logs tail /aws/lambda/quote0-api-scheduledUpdate --since 1h
    ```
 
 ---
@@ -292,7 +290,7 @@ aws events describe-rule --name quote0-api-dev-schedule-0110
 ## Architecture Overview
 
 ```
-                    EventBridge (01:10 UTC)
+            EventBridge (hourly + 01:10 UTC daily)
                            |
                            v
 ┌──────────────────────────────────────────────┐

@@ -1,13 +1,13 @@
-﻿# Quote/0 Device Setup Guide
+# Quote/0 Device Setup Guide
 
 ## ✅ Changes Made
 
 ### 1. Added Bearer Token Authentication
-- Updated `src/services/quote0ClientService.js` to include `Authorization: Bearer {token}` header
+- `src/services/quote0CanvasService.js` sends `Authorization: Bearer {token}` to each device Canvas endpoint
 - Added new environment variable: `QUOTE0_AUTH_TOKEN`
 
 ### 2. Fixed Payload Format
-- Updated `src/services/displayFormatterService.js` to match Quote/0 API format
+- `src/services/dashboardService.js` builds the dashboard screen
 - **Old format**:
   ```json
   {
@@ -48,10 +48,10 @@ UPRN=310022781
 
 # Quote/0 Device API Endpoint
 # Your device ID: 48F6EE55503C
-QUOTE0_TEXT_API=https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/text
+QUOTE0_CANVAS_1_API=https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/canvas
 
 # Quote/0 Bearer Token
-QUOTE0_AUTH_TOKEN=dot_app_vIZLxXhUslczaOeikfAnIACvYZmHTUCprHVIioquiVIFYUKeEihDXRKkjCpdYrvi
+QUOTE0_AUTH_TOKEN=dot_app_your_token_here
 # Quote/0 Canvas API (weekly schedule, 2 devices; uses QUOTE0_AUTH_TOKEN)
 QUOTE0_CANVAS_1_API=https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/canvas
 QUOTE0_CANVAS_2_API=https://dot.mindreset.tech/api/authV2/open/device/48F6EE543F1C/canvas
@@ -72,7 +72,7 @@ API_AUTH_TOKEN=your-secret-api-key
 npm install
 
 # Deploy to AWS
-npm run deploy:dev
+npm run deploy
 ```
 
 ### Step 3: Test the Update
@@ -80,7 +80,7 @@ npm run deploy:dev
 **Test Scheduled Function**:
 ```bash
 aws lambda invoke \
-  --function-name quote0-api-dev-scheduledUpdate \
+  --function-name quote0-api-scheduledUpdate \
   --payload '{}' \
   response.json
 
@@ -114,7 +114,7 @@ When the system pushes to your Quote/0 device, it will send:
 With headers:
 ```
 Content-Type: application/json
-Authorization: Bearer dot_app_vIZLxXhUslczaOeikfAnIACvYZmHTUCprHVIioquiVIFYUKeEihDXRKkjCpdYrvi
+Authorization: Bearer dot_app_your_token_here
 User-Agent: Quote0-API/1.0
 ```
 
@@ -127,7 +127,7 @@ Test the Quote/0 API directly to verify it works:
 ```bash
 curl --location 'https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/text' \
 --header 'Content-Type: application/json' \
---header 'Authorization: Bearer dot_app_vIZLxXhUslczaOeikfAnIACvYZmHTUCprHVIioquiVIFYUKeEihDXRKkjCpdYrvi' \
+--header 'Authorization: Bearer dot_app_your_token_here' \
 --data '{
   "date": "2026/02/05",
   "message": "collect Red bin tmr\nAE Maths 3 upto page 63\nclass book week 20\nAE VR 3 chapter letter codes"
@@ -145,7 +145,7 @@ curl --location 'https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/
 **Check**:
 ```bash
 aws lambda get-function-configuration \
-  --function-name quote0-api-dev-scheduledUpdate \
+  --function-name quote0-api-scheduledUpdate \
   --query 'Environment.Variables.QUOTE0_AUTH_TOKEN'
 ```
 
@@ -188,16 +188,13 @@ aws lambda get-function-configuration \
 npm run logs
 
 # Or view in AWS CloudWatch
-# Log group: /aws/lambda/quote0-api-dev-scheduledUpdate
+# Log group: /aws/lambda/quote0-api-scheduledUpdate
 ```
 
 ### Successful Update Log
 ```
-[Quote0Client] Sending update to device (attempt 1/3)
-[Quote0Client] Endpoint: https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/text
-[Quote0Client] Using Bearer token authentication
-[Quote0Client] ✅ Successfully updated Quote/0 display
-[Quote0Client] Response: 200 OK
+[Quote0Canvas] POST https://dot.mindreset.tech/api/authV2/open/device/48F6EE543F1C/canvas attempt 1
+[Quote0Canvas] Response: {"success":true,"status":200}
 ```
 
 ---
@@ -205,10 +202,10 @@ npm run logs
 ## 🎯 Next Steps
 
 1. **Update `.env` file** with your Quote/0 credentials
-2. **Deploy**: `npm run deploy:dev`
+2. **Deploy**: `npm run deploy`
 3. **Test**: Manually invoke scheduled function
 4. **Verify**: Check Quote/0 device shows correct data
-5. **Monitor**: Watch logs for first scheduled run at 01:10 UTC
+5. **Monitor**: Watch logs for the next hourly run (`quote0-api-scheduled-update-hourly`, on the hour) and the 01:10 UTC daily run
 
 ---
 

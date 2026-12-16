@@ -1,47 +1,79 @@
 flowchart TB
     subgraph Clients
         phone["iPhone App / PC"]
-        cron["EventBridge\n01:10 UTC daily"]
+        cronH["EventBridge\nquote0-api-scheduled-update-hourly\nevery hour"]
+        cronD["EventBridge\nquote0-api-publish-events-daily\n01:10 UTC daily"]
     end
 
     subgraph AWS["AWS Cloud"]
         gw["API Gateway\nHTTP API"]
+        auth{{"Authorization\nBearer Token"}}
         subgraph Lambda["Lambda Functions"]
+            getEv["GET /api/events\nlist events (from/to optional)"]
             create["POST /api/events\nsingle event"]
             batch["POST /api/events/batch\nbatch events"]
-            sched["scheduledUpdate\ndaily cron"]
+            pubEv["POST /api/events/publish\n(devices required)"]
+            saveSch["POST /api/schedule\nsave Mon-Sun (max 20/day)"]
+            getSch["GET /api/schedule\nread schedule"]
+            pubSch["POST /api/schedule/publish\n(devices required)"]
+            sched["scheduledUpdate\nhourly cron"]
+            pubDaily["scheduledPublishEvents\ndaily cron"]
         end
-        auth{{"Authorization\nBearer Token"}}
         subgraph DynamoDB
-            events[("events\ntable")]
-            bins[("bin_collection\ntable")]
+            events[("quote0-api-events")]
+            bins[("quote0-api-bin-collection")]
+            schedule[("quote0-api-schedule")]
         end
     end
 
     subgraph External["External APIs"]
         reading["Reading Council\nBin Collection API"]
-        quote0["Quote/0 Device\nText API"]
+        weather["Open-Meteo\nWeather API"]
+        dev1["Quote/0 48F6EE55503C\nSchedule screen\n(Canvas API)"]
+        dev2["Quote/0 48F6EE543F1C\nDashboard screen\n(Canvas API)"]
     end
 
-    phone -->|"POST + Auth header"| gw
-    cron -->|"Trigger"| sched
+    phone -->|"POST/GET + Auth header"| gw
     gw --> auth
+    auth -->|"Valid token"| getEv
     auth -->|"Valid token"| create
     auth -->|"Valid token"| batch
+    auth -->|"Valid token"| pubEv
+    auth -->|"Valid token"| saveSch
+    auth -->|"Valid token"| getSch
+    auth -->|"Valid token"| pubSch
 
+    cronH -->|"Trigger"| sched
+    cronD -->|"Trigger"| pubDaily
+
+    %% events
+    getEv -->|"Scan (date range)"| events
     create -->|"Upsert event"| events
     batch -->|"Upsert events"| events
 
+    %% schedule
+    saveSch -->|"Save days"| schedule
+    getSch -->|"Read"| schedule
+    pubSch -->|"Read day"| schedule
+    sched -->|"Read today"| schedule
+
+    %% hourly job
     sched -->|"Fetch bins"| reading
     sched -->|"Store bins"| bins
 
-    create -->|"Query"| bins
-    create -->|"Query"| events
-    batch -->|"Query"| bins
-    batch -->|"Query"| events
-    sched -->|"Query"| bins
-    sched -->|"Query"| events
+    %% dashboard data
+    create -->|"Refresh dashboard"| events
+    pubEv -->|"Next 3 events"| events
+    pubEv -->|"Tomorrow's bin"| bins
+    pubEv -->|"Forecast"| weather
+    pubDaily -->|"Next 3 events"| events
+    pubDaily -->|"Tomorrow's bin"| bins
+    pubDaily -->|"Forecast"| weather
 
-    create -->|"Push display"| quote0
-    batch -->|"Push display"| quote0
-    sched -->|"Push display"| quote0
+    %% pushes
+    create -->|"Push dashboard"| dev2
+    batch -->|"Push dashboard"| dev2
+    pubEv -->|"Push dashboard\nto given devices"| dev2
+    pubDaily -->|"Push dashboard"| dev2
+    pubSch -->|"Push 4 rows\nto given devices"| dev1
+    sched -->|"Push 4 rows\nfrom current time"| dev1

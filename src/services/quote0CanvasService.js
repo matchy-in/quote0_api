@@ -143,8 +143,8 @@ function buildPayload(header, items) {
 function buildDashboardPayload(d) {
   const events = d.events.length
     ? d.events.map(e => (e.date
-      ? { label: e.date, labelWidth: DATE_COL_WIDTH, text: e.text } // future event: date + detail
-      : { text: e.text }))                                          // today's event: detail only
+      ? { label: e.date, labelWidth: DATE_COL_WIDTH, text: e.text } // dd/mm + detail
+      : { text: e.text }))
     : [{ text: 'No upcoming events' }];
   return buildScreen({
     taskAlias: 'Dashboard',

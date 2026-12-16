@@ -16,7 +16,7 @@ A serverless microservice that pushes upcoming events to a Quote/0 reminder devi
 npm install
 
 # Deploy to AWS
-npm run deploy:dev
+npm run deploy
 
 # View logs
 npm run logs
@@ -28,10 +28,10 @@ npm run logs
 
 ## Features
 
-- **Scheduled Updates** - Automatic push at 01:10 UTC daily
+- **Scheduled Updates** - Automatic bin sync and schedule screen push every hour, plus a dashboard refresh daily at 01:10 UTC
 - **Bin Collection Integration** - Reading Council API with DynamoDB storage
 - **Event Management** - Create single or batch events via POST endpoints
-- **Quote/0 Display** - Push-only architecture via official Quote/0 Text API
+- **Quote/0 Display** - Push-only architecture via the Mindreset Canvas API
 - **Weekly Schedule** - Save a Monday-Sunday schedule, read it back, and post a day's table to two Quote/0 devices via the Canvas API
 - **API Authorization** - Bearer token authentication on all HTTP endpoints
 - **Serverless** - AWS Lambda + DynamoDB (pay-per-use)
@@ -42,7 +42,7 @@ npm run logs
 
 ## Architecture
 
-> **Push-only system**: Lambda functions actively push updates to Quote/0 via the official Text API. The Quote/0 device does NOT call this API.
+> **Push-only system**: Lambda functions actively push updates to Quote/0 via the Canvas API. The Quote/0 devices does NOT call this API.
 
 ```mermaid
 ---
@@ -52,12 +52,12 @@ config:
 flowchart TB
  subgraph Clients["Clients"]
         phone["iPhone App / PC"]
-        cron["EventBridge\n01:10 UTC daily"]
+        cron["EventBridge\nhourly + 01:10 UTC daily"]
   end
  subgraph Lambda["Lambda Functions"]
         create["POST /api/events(single event)"]
         batch["POST /api/events/batch(batch events)"]
-        sched["scheduledUpdate(daily cron)"]
+        sched["scheduledUpdate(hourly cron)"]
   end
  subgraph DynamoDB["DynamoDB"]
         events[("events table")]
@@ -70,7 +70,7 @@ flowchart TB
         DynamoDB
   end
  subgraph External["External APIs - Quote/0"]
-        quote0["Quote/0 Device Text API"]
+        quote0["Quote/0 Devices Canvas API"]
   end
  subgraph External2["External APIs - Reading Council"]
         n1["Reading Council Bin Collection API"]
@@ -102,15 +102,25 @@ All HTTP endpoints require an `Authorization: Bearer <API_AUTH_TOKEN>` header.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
+| GET | `/api/events` | List all events, sorted by date (`?from=YYYY-MM-DD&to=YYYY-MM-DD` optional) |
 | POST | `/api/events` | Create single event and update Quote/0 |
 | POST | `/api/events/batch` | Create multiple events (up to 100) and update Quote/0 |
 | POST | `/api/events/publish` | Rebuild the dashboard (weather, next 3 events, bin) and push it to Quote/0, without creating an event |
 | POST | `/api/schedule` | Save weekly schedule (`monday` to `sunday`) |
 | GET | `/api/schedule` | Get weekly schedule (`?day=monday` for a single day) |
 | POST | `/api/schedule/publish` | Post a day's schedule (date + 2-column table) to Quote/0 Canvas API |
-| POST | `/test/scheduled-update` | Manually trigger scheduled update (dev only) |
+| POST | `/test/scheduled-update` | Manually trigger scheduled update (test only) |
 
-**Note**: Events are push-only. The only GET endpoint is `/api/schedule`.
+**Note**: The GET endpoints are `/api/events` and `/api/schedule`.
+
+### List Events
+
+```bash
+curl "https://<api-id>.execute-api.us-east-1.amazonaws.com/api/events?from=2026-12-01&to=2026-12-31" \
+  -H "Authorization: Bearer <API_AUTH_TOKEN>"
+```
+
+Returns `{ "count": 2, "events": [{ "date": "2026-12-20", "id": "...", "event": "...", "created_at": "..." }] }`, sorted by date. `from` / `to` are optional and inclusive (`YYYY-MM-DD` or `YYYY/MM/DD`); without them all events are returned.
 
 ### Publish the Dashboard
 
@@ -148,7 +158,7 @@ Read:
 curl https://YOUR-API-URL/api/schedule?day=monday -H "Authorization: Bearer YOUR_API_AUTH_TOKEN"
 ```
 
-Publish to the devices (body optional; defaults to today in Europe/London and device `48F6EE55503C`; `devices` takes serial numbers):
+Publish to the devices (`devices` is required and takes device serial numbers, otherwise `400`; `date` defaults to today in Europe/London):
 
 ```bash
 curl -X POST https://YOUR-API-URL/api/schedule/publish \
@@ -213,11 +223,12 @@ quote0_api/
 │       ├── dynamoDbService.js        # DynamoDB operations (events)
 │       ├── binCollectionDbService.js  # DynamoDB operations (bin collections)
 │       ├── binCollectionService.js    # Reading Council API integration
-│       ├── displayFormatterService.js # Quote/0 display formatting
-│       ├── quote0ClientService.js     # Quote/0 device communication
-│       ├── quote0CanvasService.js     # Quote/0 Canvas API (schedule table)
+│       ├── dashboardService.js        # Dashboard screen (weather, events, bin)
+│       ├── weatherService.js          # Open-Meteo weather
+│       ├── quote0CanvasService.js     # Quote/0 Canvas API client
 │       ├── scheduleDbService.js       # DynamoDB operations (weekly schedule)
-│       └── scheduledUpdateService.js  # Scheduled update orchestration
+│       ├── scheduledUpdateService.js  # Scheduled update orchestration
+│       └── schedulePublishService.js  # Today's schedule screen (4 rows) -> Canvas API
 └── docs/
     ├── README.md               # Documentation index
     ├── 01-architecture.md      # System architecture
@@ -263,10 +274,10 @@ curl -X POST http://localhost:3000/api/events \
 
 ```bash
 # Deploy to development
-npm run deploy:dev
+npm run deploy
 
 # Deploy to production
-npm run deploy:prod
+npm run deploy
 ```
 
 ### Monitoring
@@ -279,7 +290,7 @@ npm run logs
 npm run invoke
 
 # View DynamoDB data
-aws dynamodb scan --table-name quote0-api-dev-events
+aws dynamodb scan --table-name quote0-api-events
 ```
 
 ---
@@ -306,12 +317,12 @@ The service automatically pushes updates to Quote/0 at:
 
 | Time (UTC) | Purpose |
 |------------|---------|
-| 01:10 | Daily bin collection sync and display update |
-| Every hour (:00) | Dashboard refresh only (weather, next 3 events, bin reminder); no Reading API call |
+| Every hour (:00) | Bin collection sync (Reading API) and schedule screen update on `48F6EE55503C` (`scheduledUpdate`, rule `quote0-api-scheduled-update-hourly`) |
+| 01:10 | Dashboard refresh only (weather, next 3 events, bin reminder); no Reading API call (`scheduledPublishEvents`, rule `quote0-api-publish-events-daily`) |
 
 Additionally, creating events via `POST /api/events` or `POST /api/events/batch` triggers an immediate Quote/0 update.
 
-The update pushes a **dashboard** to Quote/0 device `48F6EE543F1C` (`DASHBOARD_DEVICE`) through the Canvas API: a title row with the date and today's weather on the right (Sunny/Cloudy/Rainy/Windy/..., max/min temperature, from [Open-Meteo](https://open-meteo.com), Reading by default; override with `WEATHER_LAT` / `WEATHER_LON`), the next 3 upcoming events from today onwards (today's events show the detail only; future events show `dd/mm` + detail), and tomorrow's bin reminder. Device `48F6EE55503C` (`SCHEDULE_DEVICE`) is used for the weekly schedule (`POST /api/schedule/publish` defaults to it). The EventBridge job (`scheduledUpdate`) updates `48F6EE543F1C`. Add a Canvas API item to each device's loop list in the Dot. app.
+The update pushes a **dashboard** to Quote/0 device `48F6EE543F1C` (`DASHBOARD_DEVICE`) through the Canvas API: a title row with the date and today's weather on the right (Sunny/Cloudy/Rainy/Windy/..., max/min temperature, from [Open-Meteo](https://open-meteo.com), Reading by default; override with `WEATHER_LAT` / `WEATHER_LON`), the next 3 upcoming events from today onwards (every event shows `dd/mm` + detail), and tomorrow's bin reminder. Device `48F6EE55503C` (`SCHEDULE_DEVICE`) is used for the weekly schedule (pass it in `devices` for `POST /api/schedule/publish`). The hourly EventBridge job (`scheduledUpdate`) pushes today's schedule (4 rows from the current London time) to `48F6EE55503C`, while the daily job (`scheduledPublishEvents`) and event creation refresh the dashboard on `48F6EE543F1C`. Add a Canvas API item to each device's loop list in the Dot. app.
 
 **Note:** Time is in UTC. Adjust in `serverless.yml` for your timezone.
 
@@ -335,8 +346,7 @@ The update pushes a **dashboard** to Quote/0 device `48F6EE543F1C` (`DASHBOARD_D
 | Variable | Description | Example |
 |----------|-------------|---------|
 | `UPRN` | Your property reference number | `310022781` |
-| `QUOTE0_TEXT_API` | Quote/0 device API endpoint | `https://dot.mindreset.tech/api/...` |
-| `QUOTE0_AUTH_TOKEN` | Bearer token for Quote/0 device API | `dot_app_...` |
+| `QUOTE0_AUTH_TOKEN` | Bearer token for the Quote/0 Canvas API | `dot_app_...` |
 | `QUOTE0_CANVAS_1_API` | Canvas API endpoint, device 1 (schedule) | `https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/canvas` |
 | `QUOTE0_CANVAS_2_API` | Canvas API endpoint, device 2 (dashboard) | `https://dot.mindreset.tech/api/authV2/open/device/48F6EE543F1C/canvas` |
 | `API_AUTH_TOKEN` | Bearer token to protect your API endpoints | `your-secret-key` |

@@ -7,14 +7,12 @@
     "start": "serverless offline",
     "offline": "serverless offline",
     "test:local": "node test-scheduled-update.js",
-    "deploy:dev": "serverless deploy --stage dev",
-    "deploy:prod": "serverless deploy --stage prod",
-    "logs": "serverless logs --function scheduledUpdate --stage dev --tail",
-    "logs:create": "serverless logs --function createEvent --stage dev --tail",
-    "logs:batch": "serverless logs --function createEventsBatch --stage dev --tail",
+    "deploy": "serverless deploy",
+    "logs": "serverless logs --function scheduledUpdate --tail",
+    "logs:create": "serverless logs --function createEvent --tail",
+    "logs:batch": "serverless logs --function createEventsBatch --tail",
     "invoke": "serverless invoke local --function scheduledUpdate",
-    "remove:dev": "serverless remove --stage dev",
-    "remove:prod": "serverless remove --stage prod"
+    "remove": "serverless remove"
   },
   "keywords": [
     "serverless",

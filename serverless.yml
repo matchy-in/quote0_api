@@ -10,18 +10,17 @@ provider:
   name: aws
   runtime: nodejs18.x
   region: us-east-1
-  stage: ${opt:stage, 'dev'}
+  stage: ${opt:stage, 'prod'}
   memorySize: 512
   timeout: 28
   
   environment:
     NODE_ENV: ${self:provider.stage}
-    EVENTS_TABLE: ${self:service}-${self:provider.stage}-events
-    BIN_COLLECTION_TABLE: ${self:service}-${self:provider.stage}-bin-collection
+    EVENTS_TABLE: ${self:service}-events
+    BIN_COLLECTION_TABLE: ${self:service}-bin-collection
     UPRN: ${env:UPRN, '310022781'}
-    QUOTE0_TEXT_API: ${env:QUOTE0_TEXT_API, 'https://dot.mindreset.tech/api/authV2/open/device/48F6EE543F1C/text'}
-    QUOTE0_AUTH_TOKEN: ${env:QUOTE0_AUTH_TOKEN, 'dot_app_vIZLxXhUslczaOeikfAnIACvYZmHTUCprHVIioquiVIFYUKeEihDXRKkjCpdYrvi'}
-    SCHEDULE_TABLE: ${self:service}-${self:provider.stage}-schedule
+    QUOTE0_AUTH_TOKEN: ${env:QUOTE0_AUTH_TOKEN}
+    SCHEDULE_TABLE: ${self:service}-schedule
     QUOTE0_CANVAS_1_API: ${env:QUOTE0_CANVAS_1_API, 'https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/canvas'}
     # Which device shows what (serial numbers): EventBridge/dashboard vs weekly schedule
     DASHBOARD_DEVICE: ${env:DASHBOARD_DEVICE, '48F6EE543F1C'}
@@ -30,7 +29,7 @@ provider:
     READING_API_URL: ${env:READING_API_URL, 'https://api.reading.gov.uk/api/collections'}
     READING_API_TIMEOUT: ${env:READING_API_TIMEOUT, '5000'}
     CACHE_TTL_HOURS: ${env:CACHE_TTL_HOURS, '12'}
-    API_AUTH_TOKEN: ${env:API_AUTH_TOKEN, 'some-long-random-secret-string'}
+    API_AUTH_TOKEN: ${env:API_AUTH_TOKEN}
   
   iam:
     role:
@@ -61,17 +60,19 @@ provider:
 functions:
   # Development test endpoint to manually trigger scheduled update
   testScheduledUpdate:
+    name: ${self:service}-testScheduledUpdate
     handler: src/lambda/handlers.scheduledUpdate
     description: Test endpoint for scheduled update (development only)
     events:
       - httpApi:
           path: /test/scheduled-update
           method: POST
-    # Only enable in dev stage
+    # Test-only endpoint: remove it if you do not need it
     # Remove this function in production!
 
   # POST /api/events - iPhone app creates events and updates Quote/0
   createEvent:
+    name: ${self:service}-createEvent
     handler: src/lambda/handlers.createEvent
     description: Create a new event and update Quote/0 display
     timeout: 28
@@ -82,6 +83,7 @@ functions:
 
   # POST /api/events/batch - Create multiple events at once and update Quote/0
   createEventsBatch:
+    name: ${self:service}-createEventsBatch
     handler: src/lambda/handlers.createEventsBatch
     description: Create multiple events in batch and update Quote/0 display
     timeout: 28
@@ -90,8 +92,20 @@ functions:
           path: /api/events/batch
           method: POST
 
+  # GET /api/events - list all events (?from=YYYY-MM-DD&to=YYYY-MM-DD optional)
+  getEvents:
+    name: ${self:service}-getEvents
+    handler: src/lambda/handlers.getEvents
+    description: List all events (optional date range)
+    timeout: 28
+    events:
+      - httpApi:
+          path: /api/events
+          method: GET
+
   # POST /api/events/publish - rebuild the dashboard and push it to Quote/0 (creates no event)
   publishEvents:
+    name: ${self:service}-publishEvents
     handler: src/lambda/handlers.publishEvents
     description: Rebuild and post the dashboard (weather, upcoming events, bin) to Quote/0
     timeout: 28
@@ -102,6 +116,7 @@ functions:
 
   # POST /api/schedule - save weekly schedule (monday..sunday)
   saveSchedule:
+    name: ${self:service}-saveSchedule
     handler: src/lambda/handlers.saveSchedule
     description: Save weekly schedule
     events:
@@ -111,6 +126,7 @@ functions:
 
   # GET /api/schedule - get weekly schedule (?day=monday for one day)
   getSchedule:
+    name: ${self:service}-getSchedule
     handler: src/lambda/handlers.getSchedule
     description: Get weekly schedule
     events:
@@ -120,6 +136,7 @@ functions:
 
   # POST /api/schedule/publish - push a day's schedule to Quote/0 Canvas API
   publishSchedule:
+    name: ${self:service}-publishSchedule
     handler: src/lambda/handlers.publishSchedule
     description: Post a day's schedule to Quote/0 canvas devices
     timeout: 28
@@ -130,28 +147,30 @@ functions:
 
   # Scheduled update - Fetch bins, store in DB, and push to Quote/0
   scheduledUpdate:
+    name: ${self:service}-scheduledUpdate
     handler: src/lambda/handlers.scheduledUpdate
     description: Fetch bin collections, store in DB, and push to Quote/0
     timeout: 60
     events:
-      # 01:10 UTC daily
-      - schedule:
-          name: ${self:service}-${self:provider.stage}-schedule-0110
-          description: Daily bin collection sync and Quote/0 update at 01:10 UTC
-          rate: cron(10 1 * * ? *)
-          enabled: true
-
-  # Hourly dashboard refresh - weather, next 3 events, bin reminder (no Reading API call)
-  scheduledPublishEvents:
-    handler: src/lambda/handlers.scheduledPublishEvents
-    description: Rebuild and post the dashboard to Quote/0 every hour
-    timeout: 60
-    events:
       # Every hour on the hour (UTC), every day
       - schedule:
-          name: ${self:service}-${self:provider.stage}-publish-events-hourly
-          description: Hourly dashboard refresh on Quote/0
+          name: ${self:service}-scheduled-update-hourly
+          description: Hourly bin collection sync and Quote/0 dashboard update
           rate: cron(0 * * * ? *)
+          enabled: true
+
+  # Daily dashboard refresh at 01:10 UTC - weather, next 3 events, bin reminder (no Reading API call)
+  scheduledPublishEvents:
+    name: ${self:service}-scheduledPublishEvents
+    handler: src/lambda/handlers.scheduledPublishEvents
+    description: Rebuild and post the dashboard to Quote/0 daily at 01:10 UTC
+    timeout: 60
+    events:
+      # 01:10 UTC daily
+      - schedule:
+          name: ${self:service}-publish-events-daily
+          description: Daily dashboard refresh on Quote/0 at 01:10 UTC
+          rate: cron(10 1 * * ? *)
           enabled: true
 
 resources:

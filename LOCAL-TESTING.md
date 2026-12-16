@@ -20,15 +20,12 @@ Create a `.env` file in the project root with these variables:
 # Required: Your UPRN for Reading Council bin collection API
 UPRN=310022781
 
-# Required: Quote/0 device Text API endpoint
-QUOTE0_TEXT_API=https://dot.mindreset.tech/api/authV2/open/device/YOUR_DEVICE_ID/text
-
 # Required: Quote/0 API authentication token
 QUOTE0_AUTH_TOKEN=dot_app_your_token_here
 
 # Required: DynamoDB table names (for local testing)
-EVENTS_TABLE=quote0-api-dev-events
-BIN_COLLECTION_TABLE=quote0-api-dev-bin-collection
+EVENTS_TABLE=quote0-api-events
+BIN_COLLECTION_TABLE=quote0-api-bin-collection
 
 # Required: AWS region
 AWS_REGION=us-east-1
@@ -154,32 +151,17 @@ node test-scheduled-update.js
 
 If you want to test without actually updating your Quote/0 device:
 
-1. **Temporarily comment out the Quote/0 API call**:
+1. **Leave the device token empty** in your local `.env`:
 
-Open `src/services/quote0ClientService.js` and modify:
-
-```javascript
-async updateDisplay(displayData) {
-  // ... existing code ...
-  
-  // TESTING: Comment out actual API call
-  console.log('[Quote0Client] TESTING MODE - Skipping actual API call');
-  console.log('[Quote0Client] Would send:', payload);
-  return; // Early return for testing
-  
-  // const response = await fetch(QUOTE0_TEXT_API, {
-  //   method: 'POST',
-  //   headers: headers,
-  //   body: JSON.stringify(payload)
-  // });
-  
-  // ... rest of code ...
-}
+```
+QUOTE0_AUTH_TOKEN=
 ```
 
-2. **Test your endpoints** - they'll log what they would send without actually calling Quote/0
+   `quote0CanvasService` then skips the device call and returns `{ success: false, error: 'QUOTE0_AUTH_TOKEN not configured' }` for each device.
 
-3. **Uncomment before deploying** - Don't forget to restore the actual API call!
+2. **Test your endpoints** - events and schedules are still saved; the push result reports that the token is not configured.
+
+3. **Restore the token** before testing against the real devices.
 
 ### **Option 2: Use Real AWS DynamoDB**
 
@@ -192,7 +174,7 @@ aws configure list
 
 2. **Create DynamoDB tables** (if not already deployed):
 ```powershell
-npm run deploy:dev
+npm run deploy
 ```
 
 3. **Run local server** - it will use your AWS DynamoDB tables:
@@ -240,7 +222,7 @@ POST /api/events 200 1234ms
 Request data: { date: '2026-02-10', event: 'Test event' }
 Normalized date: 2026-02-10
 [DynamoDB] Creating event: { date: '2026-02-10', ... }
-[Quote0Client] Sending update to Quote/0 device
+[Quote0Canvas] POST https://dot.mindreset.tech/api/authV2/open/device/48F6EE543F1C/canvas attempt 1
 Quote/0 updated successfully
 ```
 
@@ -249,8 +231,8 @@ Quote/0 updated successfully
 | Log | Meaning |
 |-----|---------|
 | `[DynamoDB] Table: undefined` | `.env` file not loaded or `EVENTS_TABLE` not set |
-| `QUOTE0_TEXT_API not configured` | `QUOTE0_TEXT_API` environment variable missing |
-| `[Quote0Client] Sending update to Quote/0 device` | About to call Quote/0 API |
+| `QUOTE0_AUTH_TOKEN not configured` | `QUOTE0_AUTH_TOKEN` environment variable missing |
+| `[Quote0Canvas] POST https://dot.mindreset.tech/api/authV2/open/device/48F6EE543F1C/canvas attempt 1` | About to call Quote/0 API |
 | `Quote/0 updated successfully` | Quote/0 API call succeeded |
 | `ValidationException` | DynamoDB table doesn't exist or wrong region |
 
@@ -273,8 +255,8 @@ ValidationException: Member must not be null
 Test-Path .env
 
 # If not, create it
-"EVENTS_TABLE=quote0-api-dev-events" | Out-File -Encoding utf8 .env
-"BIN_COLLECTION_TABLE=quote0-api-dev-bin-collection" | Out-File -Append -Encoding utf8 .env
+"EVENTS_TABLE=quote0-api-events" | Out-File -Encoding utf8 .env
+"BIN_COLLECTION_TABLE=quote0-api-bin-collection" | Out-File -Append -Encoding utf8 .env
 "AWS_REGION=us-east-1" | Out-File -Append -Encoding utf8 .env
 # ... add other variables
 ```
@@ -289,7 +271,7 @@ ResourceNotFoundException: Cannot do operations on a non-existent table
 **Solution:** DynamoDB tables don't exist yet. Deploy to AWS first:
 
 ```powershell
-npm run deploy:dev
+npm run deploy
 ```
 
 This creates the tables. Then restart local server:
@@ -344,7 +326,7 @@ aws configure
 
 **Error:**
 ```
-[Quote0Client] Error: Unauthorized (401)
+[Quote0Canvas] Response: 401 Unauthorized
 ```
 
 **Solution:** Check your `QUOTE0_AUTH_TOKEN` in `.env`:
@@ -402,7 +384,7 @@ node test-scheduled-update.js
 3. **Test immediately** - no need to restart server
 4. **Check logs** - verify behavior
 5. **Repeat** until working as expected
-6. **Deploy to AWS** - `npm run deploy:dev`
+6. **Deploy to AWS** - `npm run deploy`
 
 ---
 
@@ -439,10 +421,10 @@ PS> node test-scheduled-update.js
 # Result: Fetches bin collections, updates Quote/0
 
 # 5. Check DynamoDB to verify events stored
-PS> aws dynamodb scan --table-name quote0-api-dev-events --region us-east-1
+PS> aws dynamodb scan --table-name quote0-api-events --region us-east-1
 
 # 6. If everything works, deploy to AWS
-PS> npm run deploy:dev
+PS> npm run deploy
 ```
 
 ---
@@ -453,7 +435,7 @@ Once local testing is complete:
 
 1. ✅ **Verify all tests pass** locally
 2. ✅ **Commit your changes** (excluding `.env`)
-3. ✅ **Deploy to AWS** - `npm run deploy:dev`
+3. ✅ **Deploy to AWS** - `npm run deploy`
 4. ✅ **Test production endpoints** with real URLs
 5. ✅ **Monitor CloudWatch logs** for production behavior
 

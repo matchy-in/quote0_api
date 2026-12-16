@@ -4,12 +4,12 @@
  * 1. Fetch bin collections from Reading API
  * 2. Store in DynamoDB
  * 3. Query tomorrow's collections from database
- * 4. Build dashboard (weather, 3 upcoming events, bin reminder) and push to Quote/0 via Canvas API
+ * 4. Build today's schedule (4 rows from the current time) and push to the schedule device via Canvas API
  */
 
 const binCollectionService = require('./binCollectionService');
 const binCollectionDbService = require('./binCollectionDbService');
-const dashboardService = require('./dashboardService');
+const schedulePublishService = require('./schedulePublishService');
 
 class ScheduledUpdateService {
   /**
@@ -44,12 +44,12 @@ class ScheduledUpdateService {
       const tomorrowCollections = await binCollectionDbService.getTomorrowCollections();
       console.log(`✅ Step 3 complete: Found ${tomorrowCollections.length} bin collections for tomorrow`);
 
-      // Step 4: Build dashboard (weather, 3 upcoming events, bin reminder) and push to Quote/0 via Canvas API
+      // Step 4: Build today's schedule screen (4 rows from the current time) and push to the schedule device
       console.log('');
-      console.log('Step 4/4: Building dashboard and pushing to Quote/0 (Canvas API)...');
-      const { data: dashboard, results: pushResults } = await dashboardService.refresh(tomorrowCollections);
+      console.log('Step 4/4: Building schedule and pushing to Quote/0 (Canvas API)...');
+      const { header, shown, results: pushResults } = await schedulePublishService.publishToday();
       const pushed = Object.values(pushResults).every(r => r.success);
-      console.log(`${pushed ? '✅' : '⚠️'} Step 4 complete: dashboard ${pushed ? 'sent' : 'NOT sent'}`, JSON.stringify(pushResults));
+      console.log(`${pushed ? '✅' : '⚠️'} Step 4 complete: schedule ${pushed ? 'sent' : 'NOT sent'}`, JSON.stringify(pushResults));
 
       const duration = Date.now() - startTime;
       
@@ -69,8 +69,9 @@ class ScheduledUpdateService {
           binCollectionsFetched: apiCollections.length,
           binCollectionsStored: storedCount,
           tomorrowCollections: tomorrowCollections.length,
-          upcomingEvents: dashboard.events.length,
-          dashboard,
+          scheduleRowsShown: shown.length,
+          header,
+          shown,
           pushResults
         }
       };

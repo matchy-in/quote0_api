@@ -1,4 +1,4 @@
-# Batch Events Creation Guide
+﻿# Batch Events Creation Guide
 
 ## Overview
 
@@ -465,7 +465,7 @@ curl -X POST http://localhost:3000/api/events/batch \
 
 ```bash
 # Deploy first
-npm run deploy:dev
+npm run deploy
 
 # Get your API endpoint from deployment output
 # Then test

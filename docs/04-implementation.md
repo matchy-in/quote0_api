@@ -1,4 +1,4 @@
-﻿# Implementation Guide
+# Implementation Guide
 
 ## Overview
 
@@ -30,8 +30,8 @@ quote0_api/
 │       ├── dynamoDbService.js         # DynamoDB operations (events)
 │       ├── binCollectionDbService.js   # DynamoDB operations (bin collections)
 │       ├── binCollectionService.js     # Reading Council API client
-│       ├── displayFormatterService.js  # Quote/0 display formatting
-│       ├── quote0ClientService.js      # Quote/0 device API client
+│       ├── dashboardService.js         # Dashboard screen (weather, events, bin)
+│       ├── quote0CanvasService.js      # Quote/0 Canvas API client
 │       └── scheduledUpdateService.js   # Scheduled update orchestration
 ├── docs/                              # Documentation
 └── node_modules/                      # Dependencies (not committed)
@@ -72,7 +72,6 @@ Create a `.env` file in the project root:
 UPRN=310022781
 
 # Quote/0 Device API
-QUOTE0_TEXT_API=https://dot.mindreset.tech/api/authV2/open/device/YOUR_DEVICE_ID/text
 QUOTE0_AUTH_TOKEN=your_quote0_bearer_token
 # Quote/0 Canvas API (weekly schedule, 2 devices; uses QUOTE0_AUTH_TOKEN)
 QUOTE0_CANVAS_1_API=https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/canvas
@@ -99,7 +98,7 @@ The `serverless.yml` file defines all AWS resources:
 |----------|---------|---------|------|
 | `createEvent` | `src/lambda/handlers.createEvent` | POST /api/events | Bearer token |
 | `createEventsBatch` | `src/lambda/handlers.createEventsBatch` | POST /api/events/batch | Bearer token |
-| `scheduledUpdate` | `src/lambda/handlers.scheduledUpdate` | EventBridge cron (01:10 UTC) | None (internal) |
+| `scheduledUpdate` | `src/lambda/handlers.scheduledUpdate` | EventBridge cron (hourly) | None (internal) |
 | `testScheduledUpdate` | `src/lambda/handlers.scheduledUpdate` | POST /test/scheduled-update | Bearer token |
 
 ### DynamoDB Tables
@@ -115,7 +114,8 @@ The `serverless.yml` file defines all AWS resources:
 - TTL: `ttl` attribute (auto-delete after 90 days)
 
 ### EventBridge Schedule
-- 01:10 UTC daily: `cron(10 1 * * ? *)`
+- Hourly: `cron(0 * * * ? *)` (`quote0-api-scheduled-update-hourly` -> `scheduledUpdate`)
+- 01:10 UTC daily: `cron(10 1 * * ? *)` (`quote0-api-publish-events-daily` -> `scheduledPublishEvents`)
 
 ---
 
@@ -126,7 +126,7 @@ The handlers file contains:
 1. **`authorize(event)`** - Validates Bearer token from Authorization header
 2. **`createEvent(event)`** - Creates/upserts a single event, then pushes to Quote/0
 3. **`createEventsBatch(event)`** - Creates multiple events in batch, then pushes to Quote/0
-4. **`scheduledUpdate(event)`** - Daily scheduled sync of bins and display push
+4. **`scheduledUpdate(event)`** - Hourly sync of bins and push of today's schedule screen
 
 ### Authorization Flow
 
@@ -182,30 +182,37 @@ Fetches data from Reading Council API:
 |--------|-------------|
 | `fetchBinCollections()` | Fetch upcoming collections from API |
 
-### Display Formatter Service (displayFormatterService.js)
+### Quote/0 Canvas Service (quote0CanvasService.js)
 
-Formats data for Quote/0 device:
-
-| Method | Description |
-|--------|-------------|
-| `formatDisplayFromDb(events, binCollections)` | Format display data from DB objects |
-| `sanitizeForQuote0(text)` | Replace unsupported characters |
-
-### Quote/0 Client Service (quote0ClientService.js)
-
-Pushes updates to Quote/0 device:
+Builds Canvas payloads and pushes them to the devices (Bearer `QUOTE0_AUTH_TOKEN`, 3 retries on network/5xx/429):
 
 | Method | Description |
 |--------|-------------|
-| `updateDisplay(displayData)` | POST to Quote/0 Text API with Bearer auth |
+| `postSchedule(header, items, devices)` | Schedule screen; default device `SCHEDULE_DEVICE` (`48F6EE55503C`) |
+| `postDashboard(data, devices)` | Dashboard screen; default device `DASHBOARD_DEVICE` (`48F6EE543F1C`) |
+| `scheduleDevice()` / `dashboardDevice()` | Default device serial numbers |
+
+### Dashboard Service (dashboardService.js)
+
+| Method | Description |
+|--------|-------------|
+| `build(binCollections)` | Title (`dd/mm Ddd`), weather, next 3 events, tomorrow's bin |
+| `refresh(binCollections, devices)` | Build and push the dashboard (used by daily job, event creation, `/api/events/publish`) |
+
+### Schedule Publish Service (schedulePublishService.js)
+
+| Method | Description |
+|--------|-------------|
+| `publishToday(devices)` | Read today's schedule (Europe/London), pick 4 rows from the current time, push to `SCHEDULE_DEVICE` |
+| `selectRows(items, nowHHMM, max)` | Row selection used by the hourly job and `/api/schedule/publish` |
 
 ### Scheduled Update Service (scheduledUpdateService.js)
 
-Orchestrates the daily update:
+Orchestrates the hourly update:
 
 | Method | Description |
 |--------|-------------|
-| `executeUpdate()` | Run full update cycle (fetch, store, format, push) |
+| `executeUpdate()` | Fetch bins, store them, query tomorrow's bins, then push today's schedule screen |
 
 ---
 
@@ -261,14 +268,12 @@ node test-scheduled-update.js
 | `start` | `serverless offline` | Start local dev server |
 | `offline` | `serverless offline` | Start local dev server |
 | `test:local` | `node test-scheduled-update.js` | Test scheduled update locally |
-| `deploy:dev` | `serverless deploy --stage dev` | Deploy to dev |
-| `deploy:prod` | `serverless deploy --stage prod` | Deploy to production |
-| `logs` | `serverless logs --function scheduledUpdate --stage dev --tail` | Tail scheduled update logs |
-| `logs:create` | `serverless logs --function createEvent --stage dev --tail` | Tail create event logs |
-| `logs:batch` | `serverless logs --function createEventsBatch --stage dev --tail` | Tail batch event logs |
+| `deploy` | `serverless deploy` | Deploy to AWS (single production environment) |
+| `logs` | `serverless logs --function scheduledUpdate --tail` | Tail scheduled update logs |
+| `logs:create` | `serverless logs --function createEvent --tail` | Tail create event logs |
+| `logs:batch` | `serverless logs --function createEventsBatch --tail` | Tail batch event logs |
 | `invoke` | `serverless invoke local --function scheduledUpdate` | Invoke scheduled update locally |
-| `remove:dev` | `serverless remove --stage dev` | Remove dev deployment |
-| `remove:prod` | `serverless remove --stage prod` | Remove prod deployment |
+| `remove` | `serverless remove` | Remove the deployment |
 
 ---
 

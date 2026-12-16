@@ -1,4 +1,6 @@
-﻿# Scheduled Service
+# Scheduled Service
+
+> **Current behavior**: see "Update: Canvas dashboard (v2)" at the end of this document. The sections below describe the original single daily run that used the (now removed) Text API.
 
 ## Overview
 
@@ -304,8 +306,8 @@ functions:
     timeout: 60
     events:
       - schedule:
-          name: ${self:service}-${self:provider.stage}-schedule-0110
-          description: Daily bin collection sync and Quote/0 update at 01:10 UTC
+          name: ${self:service}-scheduled-update-hourly
+          description: Hourly bin collection sync and Quote/0 schedule screen update
           rate: cron(10 1 * * ? *)
           enabled: true
 ```
@@ -453,7 +455,7 @@ try {
 
 ### CloudWatch Logs
 
-**Log Group**: `/aws/lambda/quote0-api-dev-scheduledUpdate`
+**Log Group**: `/aws/lambda/quote0-api-scheduledUpdate`
 
 **Successful Update**:
 ```
@@ -500,7 +502,7 @@ try {
 **Invoke Lambda Manually**:
 ```bash
 aws lambda invoke \
-  --function-name quote0-api-dev-scheduledUpdate \
+  --function-name quote0-api-scheduledUpdate \
   --payload '{}' \
   response.json
 
@@ -531,10 +533,14 @@ For deployment configuration, see [05-deployment.md](./05-deployment.md).
 
 ## Update: Canvas dashboard (v2)
 
-The scheduled update (and event creation) now ends with `dashboardService.refresh()` instead of the Text API: it posts to Quote/0 device `48F6EE543F1C` (`DASHBOARD_DEVICE`) via the Canvas API a title row (date + weather and max/min temperature from Open-Meteo), the next 3 upcoming events (`dynamoDbService.getUpcomingEvents`, next 30 days) and tomorrow's bin reminder. A weather failure does not block the update (the weather text is left blank). The result's `success` is false if the device post fails; see `metrics.pushResults`.
+The daily job `scheduledPublishEvents` (and event creation) ends with `dashboardService.refresh()` instead of the Text API. The hourly `scheduledUpdate` no longer pushes the dashboard: its step 4 calls `schedulePublishService.publishToday()`, which posts today's schedule (title row + 4 rows chosen from the current London time) to `SCHEDULE_DEVICE` (`48F6EE55503C`). The dashboard refresh posts to Quote/0 device `48F6EE543F1C` (`DASHBOARD_DEVICE`) via the Canvas API a title row (date + weather and max/min temperature from Open-Meteo), the next 3 upcoming events (`dynamoDbService.getUpcomingEvents`, next 30 days) and tomorrow's bin reminder. A weather failure does not block the update (the weather text is left blank). The result's `success` is false if the device post fails; see `metrics.pushResults`.
 
 
-### Hourly dashboard refresh
+## Schedules (current)
 
-A second EventBridge rule (`cron(0 * * * ? *)`, every hour on the hour in UTC, every day) runs `scheduledPublishEvents`. It calls `dashboardService.refresh()` to rebuild the dashboard (weather, next 3 events from today, tomorrow's bin reminder from stored data) and post it to `DASHBOARD_DEVICE` (`48F6EE543F1C`). It does not fetch the Reading Council API; that still happens only in the 01:10 UTC `scheduledUpdate`. Both jobs post to the same device.
+| Rule | Cron (UTC) | Function | What it does |
+|------|-----------|----------|--------------|
+| `quote0-api-scheduled-update-hourly` | `cron(0 * * * ? *)` - every hour | `scheduledUpdate` | Fetch bins from the Reading API, store them, post today's schedule (4 rows) to `48F6EE55503C` |
+| `quote0-api-publish-events-daily` | `cron(10 1 * * ? *)` - 01:10 daily | `scheduledPublishEvents` | Rebuild and post the dashboard only (weather, next 3 events, bin reminder from stored data); no Reading API call |
 
+The hourly rule posts to `SCHEDULE_DEVICE` (`48F6EE55503C`); the daily rule posts to `DASHBOARD_DEVICE` (`48F6EE543F1C`). The earlier sections of this document describe the original single 01:10 UTC run; the schedules above are the current ones.

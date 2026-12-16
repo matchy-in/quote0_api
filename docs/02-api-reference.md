@@ -1,4 +1,4 @@
-﻿# API Reference
+# API Reference
 
 ## Overview
 
@@ -11,7 +11,7 @@ and **three endpoints** for the weekly schedule (see [Weekly Schedule](#weekly-s
 - `GET /api/schedule` - Get the schedule (`?day=monday` for one day)
 - `POST /api/schedule/publish` - Post a day's schedule to the Quote/0 Canvas API (by device serial number)
 
-> **Architecture Note**: This is a **push-only** system. The Lambda function actively pushes updates to the Quote/0 device via the official Quote/0 Text API. The Quote/0 device does NOT call this API.
+> **Architecture Note**: This is a **push-only** system. The Lambda function actively pushes updates to the Quote/0 device via the Mindreset Canvas API. The Quote/0 device does NOT call this API.
 
 ---
 
@@ -41,6 +41,43 @@ Production:  https://{your-api-gateway-domain}/api
 
 ---
 
+## GET /api/events
+
+Lists stored events, sorted by date. Requires `Authorization: Bearer <API_AUTH_TOKEN>`.
+
+| Query parameter | Required | Description |
+|-----------------|----------|-------------|
+| `from` | No | Earliest date, inclusive (`YYYY-MM-DD` or `YYYY/MM/DD`) |
+| `to` | No | Latest date, inclusive |
+
+Without parameters all events are returned.
+
+### Example
+
+```bash
+curl "https://<api-id>.execute-api.us-east-1.amazonaws.com/api/events?from=2026-12-01&to=2026-12-31" \
+  -H "Authorization: Bearer <API_AUTH_TOKEN>"
+```
+
+### Response (200)
+
+```json
+{
+  "count": 2,
+  "events": [
+    { "date": "2026-12-20", "id": "b1c2...", "event": "Teppanyaki@markis home", "created_at": "2026-12-01T10:00:00.000Z" },
+    { "date": "2026-12-25", "id": "d4e5...", "event": "Hotpot@Marco home", "created_at": "2026-12-01T10:01:00.000Z" }
+  ]
+}
+```
+
+| Status | Meaning |
+|--------|---------|
+| 200 | Events returned (`count` may be 0) |
+| 400 | Invalid `from` or `to` date |
+| 401 / 403 | Missing / invalid token |
+
+---
 ## POST /api/events
 
 ### Description
@@ -51,8 +88,8 @@ Creates a new event in DynamoDB (or updates an existing one for the same date) a
 2. Upsert event to DynamoDB `events` table
 3. Query tomorrow's bin collections from DynamoDB `bin_collection` table
 4. Query today's events from DynamoDB `events` table
-5. Format display data
-6. **Push to Quote/0 device** via Quote/0 Text API
+5. Rebuild the dashboard (weather, next 3 events, bin reminder)
+6. **Push to the dashboard device** (`48F6EE543F1C`) via the Canvas API
 
 ### Request
 
@@ -261,8 +298,8 @@ This endpoint is more efficient than calling `POST /api/events` multiple times w
 3. Upsert all events to DynamoDB `events` table (sequentially to avoid throttling)
 3. Query tomorrow's bin collections from DynamoDB `bin_collection` table
 4. Query today's events from DynamoDB `events` table
-5. Format display data
-6. **Push to Quote/0 device** via Quote/0 Text API
+5. Rebuild the dashboard (weather, next 3 events, bin reminder)
+6. **Push to the dashboard device** (`48F6EE543F1C`) via the Canvas API
 
 ### Request
 
@@ -678,41 +715,27 @@ Returns `{"schedule": {"monday": [...], ...}}`, or `{"day": "monday", "items": [
 
 ### POST /api/schedule/publish
 
-Body (optional): `{"date": "2026-11-20", "day": "friday", "devices": ["48F6EE55503C"]}`. Defaults: today (Europe/London), that date's weekday, device `48F6EE55503C` (`SCHEDULE_DEVICE`). `devices` takes device serial numbers (from `QUOTE0_CANVAS_1_API` / `QUOTE0_CANVAS_2_API`); results are keyed by serial.
+Body: `{"devices": ["48F6EE55503C"], "date": "2026-11-20", "day": "friday"}`. `devices` is **required** (missing gives `400`); `date` and `day` are optional and default to today (Europe/London) and that date's weekday. `devices` takes device serial numbers (from `QUOTE0_CANVAS_1_API` / `QUOTE0_CANVAS_2_API`); results are keyed by serial.
 
 | Status | Meaning |
 |--------|---------|
 | 200 | All devices updated |
 | 502 | At least one device failed; see per-device `results` |
 | 404 | No schedule saved for that day |
-| 400 | Invalid `date`, `day` or `devices` |
+| 400 | Missing `devices`, or invalid `date`, `day` or `devices` |
 
 ---
 
 ## Quote/0 Display Format
 
-After creating an event, the Quote/0 device receives the following JSON via its Text API:
+Screens are sent to the devices through the Canvas API (`windowData` with table rows of literal text):
 
-```json
-{
-  "refreshNow": false,
-  "title": "2026/02/10",
-  "signature": "collect Food waste, Red bin tmr",
-  "message": "AE Maths 3 upto page 63\nclass book week 20\nAE VR 3 chapter letter codes"
-}
-```
+- **Dashboard** (`48F6EE543F1C`, after creating events, `POST /api/events/publish` and the daily job): title row `dd/mm Ddd` with weather and max/min temperature on the right; 3 rows of upcoming events from today (`dd/mm` + detail, including today's events); 1 row with tomorrow's bin reminder.
+- **Schedule** (`48F6EE55503C`, `POST /api/schedule/publish` and the hourly job): title row with the date, time and full weekday on the far right; 4 rows `time | task` chosen from the current time.
 
-**Field Details**:
-
-| Field | Max Length | Description | Example |
-|-------|------------|-------------|---------|
-| `refreshNow` | - | Always `false` (Quote/0 requirement) | `false` |
-| `title` | 25 chars | Today's date in `YYYY/MM/DD` format | `"2026/02/10"` |
-| `signature` | 29 chars | Tomorrow's bin collection reminder | `"collect Red bin tmr"` |
-| `message` | 84 chars | Today's events (3 lines × 27 chars + 3 line breaks, separated by `\n`) | `"Line 1\nLine 2\nLine 3"` |
+The payload and the device response are logged to CloudWatch as `[Quote0Canvas] Payload:` / `Response:`. See [06-weekly-schedule.md](./06-weekly-schedule.md).
 
 ---
-
 ## External API Integration
 
 ### Reading Council Bin Collection API

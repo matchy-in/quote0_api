@@ -1,4 +1,4 @@
-﻿# Deployment Guide
+# Deployment Guide
 
 ## Overview
 
@@ -35,7 +35,6 @@ Create `.env` file with your configuration:
 
 ```bash
 # Quote/0 Device
-QUOTE0_TEXT_API=https://dot.mindreset.tech/api/authV2/open/device/YOUR_DEVICE_ID/text
 QUOTE0_AUTH_TOKEN=your_quote0_bearer_token
 # Quote/0 Canvas API (weekly schedule, 2 devices; uses QUOTE0_AUTH_TOKEN)
 QUOTE0_CANVAS_1_API=https://dot.mindreset.tech/api/authV2/open/device/48F6EE55503C/canvas
@@ -58,21 +57,21 @@ CACHE_TTL_HOURS=12
 ### Development Deployment
 
 ```bash
-npm run deploy:dev
+npm run deploy
 ```
 
 ### Production Deployment
 
 ```bash
-npm run deploy:prod
+npm run deploy
 ```
 
 ### Expected Output
 
 ```
-Deploying quote0-api to stage dev (us-east-1)
+Deploying quote0-api to stage prod (us-east-1)
 
-Service deployed to stack quote0-api-dev
+Service deployed to stack quote0-api-prod
 
 endpoints:
   POST - https://abc123xyz.execute-api.us-east-1.amazonaws.com/api/events
@@ -80,10 +79,10 @@ endpoints:
   POST - https://abc123xyz.execute-api.us-east-1.amazonaws.com/test/scheduled-update
 
 functions:
-  testScheduledUpdate: quote0-api-dev-testScheduledUpdate (1.5 MB)
-  createEvent: quote0-api-dev-createEvent (1.5 MB)
-  createEventsBatch: quote0-api-dev-createEventsBatch (1.5 MB)
-  scheduledUpdate: quote0-api-dev-scheduledUpdate (1.5 MB)
+  testScheduledUpdate: quote0-api-testScheduledUpdate (1.5 MB)
+  createEvent: quote0-api-createEvent (1.5 MB)
+  createEventsBatch: quote0-api-createEventsBatch (1.5 MB)
+  scheduledUpdate: quote0-api-scheduledUpdate (1.5 MB)
 ```
 
 ---
@@ -120,17 +119,17 @@ curl -X POST https://YOUR-API-URL/api/events \
 
 ```bash
 # Check events table
-aws dynamodb scan --table-name quote0-api-dev-events
+aws dynamodb scan --table-name quote0-api-events
 
 # Check bin collection table
-aws dynamodb scan --table-name quote0-api-dev-bin-collection
+aws dynamodb scan --table-name quote0-api-bin-collection
 ```
 
 ### Verify EventBridge Schedule
 
 ```bash
 # Check rule exists and is enabled
-aws events list-rules --name-prefix quote0-api-dev
+aws events list-rules --name-prefix quote0-api
 ```
 
 ---
@@ -148,9 +147,9 @@ npm run logs:create
 npm run logs:batch
 
 # Or use AWS CLI directly
-aws logs tail /aws/lambda/quote0-api-dev-scheduledUpdate --follow
-aws logs tail /aws/lambda/quote0-api-dev-createEvent --follow
-aws logs tail /aws/lambda/quote0-api-dev-createEventsBatch --follow
+aws logs tail /aws/lambda/quote0-api-scheduledUpdate --follow
+aws logs tail /aws/lambda/quote0-api-createEvent --follow
+aws logs tail /aws/lambda/quote0-api-createEventsBatch --follow
 ```
 
 ---
@@ -160,15 +159,15 @@ aws logs tail /aws/lambda/quote0-api-dev-createEventsBatch --follow
 | Resource | Name | Purpose |
 |----------|------|---------|
 | **Lambda Functions** | | |
-| - createEvent | `quote0-api-{stage}-createEvent` | POST /api/events |
-| - createEventsBatch | `quote0-api-{stage}-createEventsBatch` | POST /api/events/batch |
-| - scheduledUpdate | `quote0-api-{stage}-scheduledUpdate` | Daily cron job |
-| - testScheduledUpdate | `quote0-api-{stage}-testScheduledUpdate` | Dev test trigger |
+| - createEvent | `quote0-api-createEvent` | POST /api/events |
+| - createEventsBatch | `quote0-api-createEventsBatch` | POST /api/events/batch |
+| - scheduledUpdate | `quote0-api-scheduledUpdate` | Hourly cron job (schedule screen) |
+| - testScheduledUpdate | `quote0-api-testScheduledUpdate` | Test trigger |
 | **DynamoDB Tables** | | |
-| - Events | `quote0-api-{stage}-events` | Event storage |
-| - Bin Collection | `quote0-api-{stage}-bin-collection` | Bin schedule storage |
+| - Events | `quote0-api-events` | Event storage |
+| - Bin Collection | `quote0-api-bin-collection` | Bin schedule storage |
 | **EventBridge** | | |
-| - Schedule | `quote0-api-{stage}-schedule-0110` | 01:10 UTC daily |
+| - Schedule | `quote0-api-scheduled-update-hourly` | Hourly (`cron(0 * * * ? *)`) |
 | **API Gateway** | | |
 | - HTTP API | Auto-generated | REST API endpoints |
 | **IAM** | | |
@@ -186,13 +185,13 @@ git pull
 npm install
 
 # Redeploy
-npm run deploy:dev  # or deploy:prod
+npm run deploy
 ```
 
 To update a single function without full redeploy:
 
 ```bash
-serverless deploy function --function createEvent --stage dev
+serverless deploy function --function createEvent
 ```
 
 ---
@@ -203,15 +202,15 @@ After changing `.env`:
 
 ```bash
 # Redeploy to pick up new environment variables
-npm run deploy:dev
+npm run deploy
 ```
 
 Or update a specific Lambda's environment directly:
 
 ```bash
 aws lambda update-function-configuration \
-  --function-name quote0-api-dev-createEvent \
-  --environment "Variables={API_AUTH_TOKEN=new-token,QUOTE0_TEXT_API=...}"
+  --function-name quote0-api-createEvent \
+  --environment "Variables={API_AUTH_TOKEN=new-token,QUOTE0_AUTH_TOKEN=...}"
 ```
 
 ---
@@ -220,10 +219,10 @@ aws lambda update-function-configuration \
 
 ```bash
 # Remove development
-npm run remove:dev
+npm run remove
 
 # Remove production
-npm run remove:prod
+npm run remove
 ```
 
 **Warning:** This permanently deletes:
@@ -241,11 +240,11 @@ npm run remove:prod
 
 ```bash
 # View recent logs
-aws logs tail /aws/lambda/quote0-api-dev-scheduledUpdate --since 1h
+aws logs tail /aws/lambda/quote0-api-scheduledUpdate --since 1h
 
 # Search for errors
 aws logs filter-log-events \
-  --log-group-name /aws/lambda/quote0-api-dev-scheduledUpdate \
+  --log-group-name /aws/lambda/quote0-api-scheduledUpdate \
   --filter-pattern "ERROR"
 ```
 
@@ -253,13 +252,13 @@ aws logs filter-log-events \
 
 ```bash
 # View function info
-serverless info --stage dev
+serverless info
 
 # View invocation metrics
 aws cloudwatch get-metric-statistics \
   --namespace AWS/Lambda \
   --metric-name Invocations \
-  --dimensions Name=FunctionName,Value=quote0-api-dev-scheduledUpdate \
+  --dimensions Name=FunctionName,Value=quote0-api-scheduledUpdate \
   --start-time $(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%S) \
   --end-time $(date -u +%Y-%m-%dT%H:%M:%S) \
   --period 3600 \
@@ -284,10 +283,10 @@ aws configure
 
 ```bash
 # Check rule status
-aws events describe-rule --name quote0-api-dev-schedule-0110
+aws events describe-rule --name quote0-api-scheduled-update-hourly
 
 # Enable if disabled
-aws events enable-rule --name quote0-api-dev-schedule-0110
+aws events enable-rule --name quote0-api-scheduled-update-hourly
 ```
 
 ### Lambda Timeout
@@ -308,18 +307,18 @@ functions:
 
 ```bash
 # Check table exists
-aws dynamodb describe-table --table-name quote0-api-dev-events
-aws dynamodb describe-table --table-name quote0-api-dev-bin-collection
+aws dynamodb describe-table --table-name quote0-api-events
+aws dynamodb describe-table --table-name quote0-api-bin-collection
 
 # Check IAM permissions
-aws iam get-role-policy --role-name quote0-api-dev-us-east-1-lambdaRole --policy-name quote0-api-dev-lambda
+aws iam get-role-policy --role-name quote0-api-prod-us-east-1-lambdaRole --policy-name quote0-api-prod-lambda
 ```
 
 ### 401/403 on API Calls
 
 - **401**: Missing `Authorization` header. Add `Authorization: Bearer YOUR_TOKEN`.
 - **403**: Wrong token. Verify `API_AUTH_TOKEN` in your `.env` matches the token in your request.
-- After changing `.env`, redeploy: `npm run deploy:dev`
+- After changing `.env`, redeploy: `npm run deploy`
 
 ---
 
@@ -354,7 +353,7 @@ Most of this is covered by AWS Free Tier for the first 12 months.
 Before deploying to production:
 
 - [ ] Set strong `API_AUTH_TOKEN`
-- [ ] Configure production `QUOTE0_TEXT_API` and `QUOTE0_AUTH_TOKEN`
+- [ ] Configure production `QUOTE0_CANVAS_1_API`, `QUOTE0_CANVAS_2_API` and `QUOTE0_AUTH_TOKEN`
 - [ ] Test all endpoints with production credentials
 - [ ] Verify EventBridge schedule is enabled
 - [ ] Set up CloudWatch alarms for Lambda errors (optional)
@@ -370,5 +369,36 @@ For API documentation, see [02-api-reference.md](./02-api-reference.md).
 
 ## Environment variables at deploy time
 
-`serverless.yml` sets `useDotenv: true`, so `npm run deploy:dev` / `deploy:prod` read values from `.env` (e.g. `QUOTE0_AUTH_TOKEN`, `API_AUTH_TOKEN`). Each deploy replaces the Lambda environment with the resolved values, so a variable missing from `.env` (and from the shell) becomes empty. Check with `npx serverless print --stage dev`.
+`serverless.yml` sets `useDotenv: true`, so `npm run deploy` reads values from `.env` (e.g. `QUOTE0_AUTH_TOKEN`, `API_AUTH_TOKEN`). Each deploy replaces the Lambda environment with the resolved values, so a variable missing from `.env` (and from the shell) becomes empty. Check with `npx serverless print`.
 
+
+---
+
+## Single environment and naming
+
+There is one deployment (stage `prod`, the default), so there are no `dev`/`prod` script variants. Use `npm run deploy` and `npm run remove`.
+
+Lambda functions and EventBridge rules have fixed names without a stage: `quote0-api-createEvent`, `quote0-api-createEventsBatch`, `quote0-api-publishEvents`, `quote0-api-saveSchedule`, `quote0-api-getSchedule`, `quote0-api-publishSchedule`, `quote0-api-scheduledUpdate`, `quote0-api-scheduledPublishEvents`, `quote0-api-testScheduledUpdate`; rules `quote0-api-scheduled-update-hourly` and `quote0-api-publish-events-daily`. CloudWatch log groups are `/aws/lambda/<function name>`.
+
+The CloudFormation stack and DynamoDB tables keep the `prod` stage in their names (`quote0-api-prod`, `quote0-api-events`, `quote0-api-bin-collection`, `quote0-api-schedule`). Renaming a table makes CloudFormation create a new empty table and delete the old one, so the data would have to be migrated first.
+
+---
+
+## Migrating from the stage-named tables
+
+Tables are now named `quote0-api-events`, `quote0-api-bin-collection` and `quote0-api-schedule` (no stage). DynamoDB cannot rename a table, so move to the new names like this (PowerShell, with `NODE_OPTIONS=--use-system-ca` / `AWS_CA_BUNDLE` set if your network re-signs HTTPS):
+
+```powershell
+# 1. Deploy: creates the new tables and deletes the old quote0-api-prod-* tables (their data is lost)
+npm run deploy
+
+# 2. Copy the data you want to keep from the old dev tables into the new ones
+node scripts/copy-table.js quote0-api-dev-events quote0-api-events
+node scripts/copy-table.js quote0-api-dev-bin-collection quote0-api-bin-collection
+node scripts/copy-table.js quote0-api-dev-schedule quote0-api-schedule
+
+# 3. After checking the new tables, remove the old dev stack (deletes quote0-api-dev-* tables)
+npx serverless remove --stage dev
+```
+
+Use `--dry-run` as a third argument to `copy-table.js` to count items without writing.
